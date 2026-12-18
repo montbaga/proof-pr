@@ -31,9 +31,9 @@
 
 <br>
 
-> **The problem in one minute:** a pull request says "fixed and tested", but the reviewer never sees the test run, never sees how the page looks now, and cannot tell what would be hard to undo. AI-written descriptions sound sure, yet nothing checked them.
+> **The problem in one minute:** a pull request says "fixed and tested", but the reviewer never sees the test run, never sees how the page looks now, and cannot tell what would be hard to undo. AI-written descriptions sound sure, yet nothing checked them, and an AI agent can make a failing test pass by turning it off.
 >
-> **proof-pr shows it instead.** It runs the pull request's own tests on the old and the new code, takes before and after screenshots, flags hard-to-undo changes by rules, and puts it all in **one comment**. An AI explanation is optional, and every name it writes is checked against the real code.
+> **proof-pr shows it instead.** It runs the pull request's own tests on the old and the new code, takes before and after screenshots, flags hard-to-undo changes and tests that only look like proof, and puts it all in **one comment**. An AI explanation is optional, and every name it writes is checked against the real code. Your AI coding tool can run the same checks before it pushes.
 
 <br>
 
@@ -42,27 +42,56 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/montbaga/proof-pr/main/docs/images/showcase-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/montbaga/proof-pr/main/docs/images/showcase-light.png">
-  <img src="https://raw.githubusercontent.com/montbaga/proof-pr/main/docs/images/showcase-dark.png" alt="A real proof-pr comment: the AI note, the proof table, before and after screenshots, and the change boxed in red" width="100%">
+  <img src="https://raw.githubusercontent.com/montbaga/proof-pr/main/docs/images/showcase-dark.png" alt="A real proof-pr comment: the AI note, Verdict FIXED with the test results, before and after screenshots with the change boxed in red, and three fake tests flagged under Risk" width="100%">
 </picture>
 
 <br>
 
 <table width="100%">
 <tr>
-<td width="33.3%" valign="top">
+<td width="25%" valign="top">
   <strong>1 · Real proof</strong><br><br>
-  The pull request's tests run on the old and the new code. Fails before, passes after: proven, not claimed.
+  The pull request's tests run on the old and the new code. Fails before, passes after: FIXED, proven, not claimed.
 </td>
-<td width="33.3%" valign="top">
+<td width="25%" valign="top">
   <strong>2 · Pictures, not promises</strong><br><br>
   Before and after screenshots of the pages that changed, on desktop and phone, with every change boxed in red.
 </td>
-<td width="33.3%" valign="top">
-  <strong>3 · One comment, kept fresh</strong><br><br>
+<td width="25%" valign="top">
+  <strong>3 · Fake tests caught</strong><br><br>
+  A test turned off, a check that always passes, a test that checks nothing: listed before anyone merges.
+</td>
+<td width="25%" valign="top">
+  <strong>4 · One comment, kept fresh</strong><br><br>
   The checks update on every push. The AI note is written once, and the comment says when the code has moved on.
 </td>
 </tr>
 </table>
+
+### How to read the comment
+
+| Part | What it tells you |
+| :--- | :--- |
+| **AI note** (optional) | What changed and why, the changed lines, what to watch out for, how hard it is to undo, and where to start reading. Written once, by your AI model. |
+| **Proof** | The verdict, then the test results on the old and the new code. |
+| **Screenshots** | The pages before and after, with every change boxed in red. |
+| **Risk** | Changes that are hard to undo, and tests that may prove less than they seem. Found by rules, not by the AI. |
+
+The checks (Proof, Screenshots and Risk) update on every push. Without an AI key, the comment has only the checks. A note someone posts from their own computer stays its own comment, under their name. proof-pr never edits or deletes other comments.
+
+<details>
+<summary><b>What the verdicts mean</b></summary>
+
+| Verdict | Old code | New code | What it means |
+| :--- | :--- | :--- | :--- |
+| **FIXED** | ❌ fails | ✅ passes | Real proof: the test catches the problem, and this change fixes it. |
+| **STILL PASSES** | ✅ passes | ✅ passes | Nothing broke, but the test does not prove the change works. Add a test that fails on the old code. |
+| **BROKEN** | ✅ passes | ❌ fails | This change breaks the test. |
+| **STILL FAILS** | ❌ fails | ❌ fails | The change did not fix it. |
+
+**TOO SLOW** and **SETUP FAILED** mean the test was stopped, or the project could not be set up, so nothing was proven. If the old code failed only because a file or function was missing, the Proof part says it is weaker proof.
+
+</details>
 
 ---
 
@@ -160,18 +189,23 @@ You need **Node 18+** and **git**. Screenshots also need **Node 22+** and **Chro
 
 <table width="100%">
 <tr>
-<td width="33.3%" valign="top">
+<td width="25%" valign="top">
   <strong>1 · Claude Code skill</strong><br><br>
   <code>npx @montbaga/proof-pr install</code><br><br>
   Then start a new Claude Code session, open your project, and type <code>/proof-pr</code>.
 </td>
-<td width="33.3%" valign="top">
-  <strong>2 · Command line</strong><br><br>
+<td width="25%" valign="top">
+  <strong>2 · Any AI coding tool</strong><br><br>
+  <code>npx -y @montbaga/proof-pr mcp</code><br><br>
+  Cursor, Codex, VS Code, Gemini CLI and others. See <a href="#in-your-ai-coding-tool-mcp">AI coding tools</a>.
+</td>
+<td width="25%" valign="top">
+  <strong>3 · Command line</strong><br><br>
   <code>npm install -g @montbaga/proof-pr</code><br><br>
   Then run <code>proof-pr</code> in any project. No coding agent needed.
 </td>
-<td width="33.3%" valign="top">
-  <strong>3 · Your team's pipeline</strong><br><br>
+<td width="25%" valign="top">
+  <strong>4 · Your team's pipeline</strong><br><br>
   <code>proof-pr setup-ci</code><br><br>
   Run it once in your project. See <a href="#for-your-team">For your team</a>.
 </td>
@@ -226,6 +260,14 @@ node proof-pr/scripts/proof-pr.mjs install
 
 proof-pr also runs as an MCP server, the standard way AI coding tools use other tools. Your AI agent can then check its own work before it pushes: it runs the tests on the old and the new code, and if the result is not FIXED, it fixes the code or writes a better test first.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/montbaga/proof-pr/main/docs/images/mcp-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/montbaga/proof-pr/main/docs/images/mcp-light.png">
+  <img src="https://raw.githubusercontent.com/montbaga/proof-pr/main/docs/images/mcp-dark.png" alt="A real Claude Code run: the agent asks proof-pr what changed, reads the test, then proves it on the old and the new code and gets Verdict FIXED before pushing" width="100%">
+</picture>
+
+<br>
+
 The agent gets five tools: `change_info`, `prove`, `screenshots`, `check_note` and `post_note`. Nothing is posted until you say yes.
 
 **Claude Code**
@@ -260,6 +302,12 @@ args = ["-y", "@montbaga/proof-pr", "mcp"]
 startup_timeout_sec = 30
 tool_timeout_sec = 900
 ```
+
+**Gemini CLI**
+```sh
+gemini mcp add -s user proof-pr npx -y @montbaga/proof-pr mcp
+```
+On Windows: `gemini mcp add -s user proof-pr cmd /c npx -y @montbaga/proof-pr mcp`.
 
 **Windsurf and other tools**: add the same `mcpServers` entry as for VS Code to the tool's MCP settings.
 
@@ -400,6 +448,10 @@ Follow [Quick start: GitHub](#quick-start-github) above. Good to know:
 
 Every push to a merge request gets checked, with an AI note. About 5 minutes. The commands are the same in PowerShell, Terminal and Git Bash.
 
+<details>
+<summary><b>Show the 7 GitLab steps</b></summary>
+<br>
+
 **1 · Add `/proof-pr` to Claude Code** (optional)
 ```sh
 npx @montbaga/proof-pr install
@@ -453,11 +505,17 @@ Push a branch and open a merge request into `main`. In 2 to 5 minutes one commen
 
 > Merge requests opened before step 4 do not have proof-pr on their branch yet: rebase or merge `main` into that branch first.
 
+</details>
+
 ---
 
 ### Step by step: Azure DevOps
 
 Every push to a pull request gets checked, with an AI note. About 5 to 8 minutes the first time. The commands are the same in PowerShell, Terminal and Git Bash.
+
+<details>
+<summary><b>Show the 9 Azure DevOps steps</b></summary>
+<br>
 
 **1 · Add `/proof-pr` to Claude Code** (optional)
 ```sh
@@ -531,6 +589,8 @@ Push a branch and open a pull request into `main`. In 2 to 5 minutes one closed 
 
 > Pull requests opened before step 4 do not have proof-pr on their branch yet: merge or rebase `main` into that branch first.
 
+</details>
+
 ---
 
 ### Step by step: Gitea and Forgejo
@@ -538,6 +598,10 @@ Push a branch and open a pull request into `main`. In 2 to 5 minutes one closed 
 Every push to a pull request gets checked, with an AI note. Works on your own Gitea or Forgejo server and on Codeberg. About 5 minutes. The commands are the same in PowerShell, Terminal and Git Bash.
 
 > New in 1.1.0, and tested on real Gitea 1.27 and Forgejo 17 servers with their own Actions runners (not yet on Codeberg). If something does not work on your server, please [open an issue](https://github.com/montbaga/proof-pr/issues/new).
+
+<details>
+<summary><b>Show the 7 Gitea and Forgejo steps</b></summary>
+<br>
 
 **1 · Add `/proof-pr` to Claude Code** (optional)
 ```sh
@@ -584,6 +648,8 @@ Push a branch and open a pull request into `main`. In 2 to 5 minutes one comment
 
 > Pull requests opened before step 4 do not have proof-pr on their branch yet: merge or rebase `main` into that branch first.
 
+</details>
+
 ---
 
 ### Step by step: Bitbucket
@@ -591,6 +657,10 @@ Push a branch and open a pull request into `main`. In 2 to 5 minutes one comment
 Every push to a pull request gets checked, with an AI note. For Bitbucket Cloud (bitbucket.org) with Bitbucket Pipelines. About 5 minutes. The commands are the same in PowerShell, Terminal and Git Bash.
 
 > New in 1.1.0, and tested on a real Bitbucket Cloud repository with Bitbucket Pipelines. If something does not work for you, please [open an issue](https://github.com/montbaga/proof-pr/issues/new). Bitbucket Data Center (your own server) is not supported yet.
+
+<details>
+<summary><b>Show the 8 Bitbucket steps</b></summary>
+<br>
 
 **1 · Add `/proof-pr` to Claude Code** (optional)
 ```sh
@@ -641,21 +711,6 @@ Push a branch and open a pull request into `main`. In 2 to 5 minutes one comment
 > Pull requests opened before step 4 do not have proof-pr on their branch yet: merge `main` into that branch first.
 
 > Each run uses Bitbucket build minutes: about 1 to 2 minutes for the checks, and a few more when the AI writes a note. The Free plan has 50 minutes a month.
-
-<details>
-<summary><b>What the comment looks like</b></summary>
-
-```text
-## AI note                        written once by your AI model, kept as it is
-   Is it still right?             one line, updated on every push
-   What changed, the changed lines, how the parts fit together,
-   special things to note, merge danger, where to start reading
----
-## Checks for the latest push     new on every push, free, no AI
-   Proof, Screenshots, Risk
-```
-
-Without a key, the comment has the checks part and says the AI note is off. A note someone posts from their own computer stays its own comment, under their name. proof-pr never edits or deletes other comments.
 
 </details>
 
