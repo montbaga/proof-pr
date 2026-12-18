@@ -96,6 +96,7 @@ export function parseDiff(text) {
   let oldPath = null;
   let cur = null;
   let newLine = 0;
+  let oldLine = 0;
   for (const rawLine of text.split('\n')) {
     const line = rawLine.replace(/\r$/, '');
     if (line.startsWith('diff --git ')) {
@@ -119,8 +120,9 @@ export function parseDiff(text) {
       inHeader = false;
     }
     if (line.startsWith('@@')) {
-      const m = /\+(\d+)/.exec(line);
-      newLine = m ? Number(m[1]) : 0;
+      const m = /-(\d+)(?:,\d+)? \+(\d+)/.exec(line);
+      oldLine = m ? Number(m[1]) : 0;
+      newLine = m ? Number(m[2]) : 0;
       continue;
     }
     if (!cur) continue;
@@ -130,9 +132,11 @@ export function parseDiff(text) {
       newLine++;
     } else if (line.startsWith('-')) {
       cur.removed++;
-      removed.push({ file: cur.path, text: line.slice(1) });
+      removed.push({ file: cur.path, line: oldLine, text: line.slice(1) });
+      oldLine++;
     } else if (line.startsWith(' ')) {
       newLine++;
+      oldLine++;
     }
   }
   return { counts, added, removed };

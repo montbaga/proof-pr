@@ -11,6 +11,7 @@
 [**See It in Action**](#see-it-in-action) &nbsp;·&nbsp;
 [**Quick Start**](#quick-start-github) &nbsp;·&nbsp;
 [**Install**](#install--uninstall) &nbsp;·&nbsp;
+[**AI Coding Tools**](#in-your-ai-coding-tool-mcp) &nbsp;·&nbsp;
 [**Under the Hood**](#under-the-hood) &nbsp;·&nbsp;
 [**With AI or Without**](#with-ai-or-without) &nbsp;·&nbsp;
 [**For Your Team**](#for-your-team) &nbsp;·&nbsp;
@@ -126,6 +127,7 @@ Push a branch and open a pull request into `main`. In 2 to 5 minutes one comment
 | "Looks fine" | Before and after screenshots, with the change boxed in red |
 | Names that may not exist | Every file and code name in the note is checked against the real code |
 | "Low risk", as an opinion | Rules find what is hard to undo: migrations, version bumps, deleted files |
+| Tests that only look like proof | Rules flag tests that are turned off, checks that always pass, new tests that check nothing, and tests that lost checks |
 | A secret can slip in | Keys and tokens stop the post, and test output is cleaned |
 
 ### How it compares
@@ -220,6 +222,51 @@ node proof-pr/scripts/proof-pr.mjs install
 
 ---
 
+## In your AI coding tool (MCP)
+
+proof-pr also runs as an MCP server, the standard way AI coding tools use other tools. Your AI agent can then check its own work before it pushes: it runs the tests on the old and the new code, and if the result is not FIXED, it fixes the code or writes a better test first.
+
+The agent gets five tools: `change_info`, `prove`, `screenshots`, `check_note` and `post_note`. Nothing is posted until you say yes.
+
+**Claude Code**
+```sh
+claude mcp add proof-pr -- npx -y @montbaga/proof-pr mcp
+```
+On Windows: `claude mcp add proof-pr -- cmd /c npx -y @montbaga/proof-pr mcp`. Claude Code can also use the `/proof-pr` skill ([Install](#install--uninstall)).
+
+**Cursor**: in `.cursor/mcp.json` in your project
+```json
+{
+  "mcpServers": {
+    "proof-pr": { "command": "npx", "args": ["-y", "@montbaga/proof-pr", "mcp", "--folder", "${workspaceFolder}"] }
+  }
+}
+```
+
+**VS Code with GitHub Copilot**: in `.mcp.json` in your project's main folder. Claude Code reads this file too.
+```json
+{
+  "mcpServers": {
+    "proof-pr": { "command": "npx", "args": ["-y", "@montbaga/proof-pr", "mcp"] }
+  }
+}
+```
+
+**Codex**: in `~/.codex/config.toml`. Codex stops a tool after 60 seconds unless told otherwise, and a proof runs your tests twice.
+```toml
+[mcp_servers.proof-pr]
+command = "npx"
+args = ["-y", "@montbaga/proof-pr", "mcp"]
+startup_timeout_sec = 30
+tool_timeout_sec = 900
+```
+
+**Windsurf and other tools**: add the same `mcpServers` entry as for VS Code to the tool's MCP settings.
+
+On Windows, if a tool cannot start `npx`, use `"command": "cmd"` and put `"/c", "npx"` first in `args`. If a tool starts the server outside your project, the error tells the agent to pass the project's folder.
+
+---
+
 ## Under the hood
 
 <picture>
@@ -237,6 +284,7 @@ node proof-pr/scripts/proof-pr.mjs install
 - **Laravel pages too:** each copy is started with `php artisan serve`, after its styles are built (`npm run build`) and its database is made (`php artisan migrate`). The pages come from `routes/web.php`: a changed view or controller gives the pages that use it, a new route its new page, and a changed layout or stylesheet the home page.
 - **Fair pictures:** animations are turned off, the new page is photographed twice to ignore parts that change on every load (like live timings), and content that only moved down is not boxed.
 - **Rules beat opinions:** when the rules find something hard to undo, the note says so, whatever the AI wrote.
+- **Tests that only look like proof:** the rules read the tests the pull request adds or changes, and list any that are turned off (`skip`, `xfail`, `#[ignore]`), left on `only`, compare a value with itself, check nothing at all, or lost checks they had before. JavaScript, TypeScript, Python, Go, PHP and Rust, plus turned-off tests in Ruby, Java, Kotlin and C#. They show in the risk part of the comment.
 
 <details>
 <summary><b>Safety: logins, keys, forks and secrets</b></summary>
@@ -629,6 +677,7 @@ Without a key, the comment has the checks part and says the AI note is off. A no
 | `proof-pr check [note.md]` | Checks a note: real names, no secrets, blocks not edited |
 | `proof-pr post` | Preview only. `--open` shows it in your browser, `--yes` posts it |
 | `proof-pr setup-ci` | Sets up the project for your team. Writes files only |
+| `proof-pr mcp` | Runs proof-pr as an MCP server for AI coding tools. `--folder` names the project |
 | `proof-pr refresh`, `proof-pr gate` | Used by the pipeline |
 
 Useful options: `--base <branch>`, `--link node_modules`, `--setup "npm ci"`, `prove --bring <file>`, `shots --selector "#card"`, `shots --serve "npm run dev" --port 5173`, `shots --phone`. Run `proof-pr --help` for the full list.
@@ -661,7 +710,7 @@ Everything is optional. `setup-ci` writes a good start.
 | `ignore` | `["docs/**"]` | Files the risk rules skip. |
 | `timeout` | `600` | Seconds before a test or setup command is stopped. |
 
-The built-in rules cover database migrations, SQL, CI workflow files, cloud setup files, version bumps, deleted files, package and lock files, and code that deletes data, force-pushes, publishes or sends email.
+The built-in rules cover database migrations, SQL, CI workflow files, cloud setup files, version bumps, deleted files, package and lock files, code that deletes data, force-pushes, publishes or sends email, and tests that prove less than they seem.
 
 </details>
 
@@ -695,6 +744,8 @@ The token stays in memory and goes only to that platform. If the project is publ
 - **No screenshots.** The comment's Screenshots part says why, for example that no page changed. No Screenshots part at all? Set `"shots": "auto"` in `.proof-pr.json` and run `proof-pr setup-ci` again.
 - **An app with its own server is not photographed right.** proof-pr runs `npm run dev` (or `npm run start`) on the tool's usual port: 5173 for Vite, 4321 for Astro, 3000 for the others. If your app needs another command, port or page, set it yourself: `"shots": [{ "serve": "npm run dev -- --port 8080", "port": 8080, "page": "/shop" }]`.
 - **Laravel: "Could not take screenshots" with a database error.** Each copy makes its database from `.env.example`. With MySQL or PostgreSQL there, the pipeline has no database server to reach. Use SQLite in `.env.example` (Laravel's default), or set `"shots"` yourself with your own `setup`.
+- **A test is listed under "Tests that may prove less than they seem", but it is fine.** The rules only read the test file, so they can miss a check done by a helper from another file. Say why in the pull request. To skip a folder of tests for good, add it to `"ignore"`.
+- **An AI coding tool says the proof-pr tool took too long.** A proof runs your tests twice. Give the tool more time, like `tool_timeout_sec = 900` for Codex ([AI coding tools](#in-your-ai-coding-tool-mcp)).
 - **Run proof-pr's own tests:** `npm test`. Screenshot tests are skipped without Chrome or Edge.
 
 </details>
@@ -723,7 +774,7 @@ The token stays in memory and goes only to that platform. If the project is publ
 
 <br><br>
 
-**proof-pr `v1.2.0`** · Built by [**Monty Bagati**](https://www.linkedin.com/in/monty-bagati-90454626/)  
+**proof-pr `v1.3.0`** · Built by [**Monty Bagati**](https://www.linkedin.com/in/monty-bagati-90454626/)  
 <sub>Apache License 2.0 · Copyright 2026 Monty Bagati</sub>
 
 </div>

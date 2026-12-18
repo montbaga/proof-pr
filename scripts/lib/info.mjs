@@ -46,7 +46,7 @@ export function gatherInfo(cwd, { base } = {}) {
   const baseRef = resolveBase(root, base);
   const ch = changeSet(root, baseRef);
   const rules = loadRules(root);
-  const risk = findRisks(ch, rules);
+  const risk = findRisks(ch, rules, root);
   const commits =
     ch.baseSha === ch.headSha
       ? []

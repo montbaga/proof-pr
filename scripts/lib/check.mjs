@@ -190,7 +190,7 @@ export function checkNote(cwd, text, { base } = {}) {
   }
 
   // 3. Risk facts come from the rules, unedited, and the words around them cannot contradict them.
-  const risk = findRisks(ch, loadRules(root));
+  const risk = findRisks(ch, loadRules(root), root);
   const riskBlocks = extractBlocks(md, 'risk');
   if (!riskBlocks.length) {
     (risk.oneWay.length ? errors : warnings).push('The risk block is missing. Paste the one that "info" printed.');

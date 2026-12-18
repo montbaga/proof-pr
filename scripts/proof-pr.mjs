@@ -19,6 +19,9 @@ Bitbucket; any AI model)
 
   install       Adds /proof-pr to Claude Code (copies the skill to ~/.claude/skills/proof-pr).
   uninstall     Removes it again.
+  mcp [--folder <project>]
+                Runs proof-pr as an MCP server, so AI coding tools (Cursor, Codex, VS Code, Windsurf,
+                Claude Code) can call it. Add it to the tool's MCP settings; do not run it by hand.
 
 Run these inside your project folder:
 
@@ -124,6 +127,11 @@ async function main() {
   if (cmd === 'uninstall') {
     const r = uninstallSkill();
     console.log(r.removed ? `Removed ${r.dest}` : `Nothing to remove: ${r.dest} does not exist.`);
+    return 0;
+  }
+  if (cmd === 'mcp') {
+    const { serve } = await import('./lib/mcp.mjs');
+    await serve({ folder: args.folder });
     return 0;
   }
   // In a GitLab, Azure or Bitbucket pipeline, the PR number and base branch come from the pipeline.

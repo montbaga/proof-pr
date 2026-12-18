@@ -181,6 +181,7 @@ export async function writeNote(cwd, { base, test, noShots = false, reuseOnly = 
     `Screenshots: ${shot ? shot.summary?.join(' ') || 'taken' : 'none'}`,
     `Risk facts from the rules: hard to undo: ${info.risk.oneWay.map((r) => `${r.file} (${r.why})`).join('; ') || 'none found'}; could affect a lot: ${info.risk.wide.map((r) => r.file).join(', ') || 'none found'}`,
   ];
+  if (info.risk.tests?.length) facts.push(`Tests that may prove less than they seem: ${info.risk.tests.map((r) => `${r.file} (${r.why})`).join('; ')}`);
   let budget = Number(cfg.ai?.maxChangeChars ?? 60000);
   let shrunk = false;
   const userFor = () => {
