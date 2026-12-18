@@ -69,6 +69,16 @@ test('content that only moved down is not boxed: only the part that was added is
   assert.ok(d.boxes[0].y >= 90 && d.boxes[0].bottom <= 150, 'the box is around the new band only');
 });
 
+test('a shorter new page: the bottom that only moved up is not boxed, the changed word is', () => {
+  const stripe = (y) => [(y * 37) % 256, (y * 91) % 256, (y * 53) % 256];
+  const a = picture(200, 300, (x, y) => stripe(y));
+  // A word changed at y = 20, and a 40 px band at y = 100 removed: everything under it moved up by 40.
+  const b = picture(200, 260, (x, y) => (y >= 20 && y < 30 && x < 60 ? [255, 255, 255] : y < 100 ? stripe(y) : stripe(y + 40)));
+  const d = comparePng(a, b);
+  assert.equal(d.boxes.length, 1, JSON.stringify(d.boxes));
+  assert.ok(d.boxes[0].y >= 10 && d.boxes[0].bottom <= 40, 'the box is around the changed word, not the bottom of the page');
+});
+
 test('content that moved by different amounts in two places is not boxed either', () => {
   const stripe = (y) => [(y * 37) % 256, (y * 91) % 256, (y * 53) % 256];
   const a = picture(200, 300, (x, y) => stripe(y));

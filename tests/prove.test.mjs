@@ -19,7 +19,7 @@ test('the new test fails on the old code and passes on the new code: FIXED', () 
     assert.match(p.block, /\| After \| this PR at `[0-9a-f]{7}` \| ✅ Passed/);
     assert.match(p.block, /- Failing on the old code \(1\): `adds`/);
     assert.doesNotMatch(p.block, /Failing with this PR/);
-    assert.match(p.block, /^<!-- proof-pr:proof id=[0-9a-f]{12} -->/);
+    assert.match(p.block, /^<!-- proof-pr:proof id=[0-9a-f]{12} -->\n\n\*\*Verdict: FIXED\.\*\* The test fails on the old code and passes with this PR\.\n/);
     assert.match(p.block, /<!-- \/proof-pr:proof -->$/);
     // Temporary folders never show up in the note.
     assert.doesNotMatch(p.block, /proof-pr-[A-Za-z0-9]{6}/);

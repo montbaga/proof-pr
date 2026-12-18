@@ -328,6 +328,8 @@ export function comparePng(beforeBuf, afterBuf, { threshold = 32, afterAgain = n
       if (unstable[y * width + x]) continue;
       if (same(x, y, x, y)) continue;
       if (shift !== 0 && same(x, y - shift, x, y)) continue;
+      // A shorter new page: the old page's last rows moved up to the new page's last rows.
+      if (shift < 0 && y >= b.height && same(x, y, x, y + shift)) continue;
       mask[y * width + x] = 1;
     }
   }

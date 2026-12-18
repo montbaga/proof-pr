@@ -211,6 +211,8 @@ export function prove(cwd, opts = {}) {
   }
 
   const inner = [
+    `**Verdict: ${VERDICTS[verdict][0]}.** ${meaning}`,
+    '',
     ...facts,
     '',
     '| | Code | Result |',
@@ -218,8 +220,6 @@ export function prove(cwd, opts = {}) {
     `| Before | ${baseLabel(baseRef, ch.baseSha, codeSpan)} | ${resultCell(before)} |`,
     `| After | this PR at ${codeSpan(short(ch.headSha))} | ${resultCell(after)} |`,
     ...(failLines.length ? ['', ...failLines] : []),
-    '',
-    `**What this shows:** ${meaning}`,
     '',
     details('Before', output(before)),
     '',
