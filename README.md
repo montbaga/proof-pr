@@ -33,7 +33,7 @@
 
 > **The problem in one minute:** a pull request says "fixed and tested", but the reviewer never sees the test run, never sees how the page looks now, and cannot tell what would be hard to undo. AI-written descriptions sound sure, yet nothing checked them, and an AI agent can make a failing test pass by turning it off.
 >
-> **proof-pr shows it instead.** It runs the pull request's own tests on the old and the new code, takes before and after screenshots, flags hard-to-undo changes and tests that only look like proof, and puts it all in **one comment**. An AI explanation is optional, and every name it writes is checked against the real code. Your AI coding tool can run the same checks before it pushes.
+> **proof-pr shows it instead.** It runs the pull request's own tests on the old and the new code, takes before and after screenshots, compares your API's answers and the download size before and after, flags hard-to-undo changes and tests that only look like proof, and puts it all in **one comment**. An AI explanation is optional, and every name it writes is checked against the real code. Your AI coding tool can run the same checks before it pushes.
 
 <br>
 
@@ -75,9 +75,11 @@
 | **AI note** (optional) | What changed and why, the changed lines, what to watch out for, how hard it is to undo, and where to start reading. Written once, by your AI model. |
 | **Proof** | The verdict, then the test results on the old and the new code. |
 | **Screenshots** | The pages before and after, with every change boxed in red. |
+| **API answers** (optional) | What your API answered before and after, part by part. Parts that change on every ask, like times and IDs, are left out. |
+| **Download size** (optional) | How much a browser downloads before and after, and the files that grew or shrank the most. |
 | **Risk** | Changes that are hard to undo, and tests that may prove less than they seem. Found by rules, not by the AI. |
 
-The checks (Proof, Screenshots and Risk) update on every push. Without an AI key, the comment has only the checks. A note someone posts from their own computer stays its own comment, under their name. proof-pr never edits or deletes other comments.
+The checks (Proof, Screenshots, API answers, Download size and Risk) update on every push. Without an AI key, the comment has only the checks. A note someone posts from their own computer stays its own comment, under their name. proof-pr never edits or deletes other comments.
 
 <details>
 <summary><b>What the verdicts mean</b></summary>
@@ -97,9 +99,49 @@ The checks (Proof, Screenshots and Risk) update on every push. Without an AI key
 
 ## Quick start: GitHub
 
-Every push to a pull request gets checked, with an AI note. About 5 minutes. The commands are the same in PowerShell, Terminal and Git Bash.
+Every push to a pull request gets checked, with an AI note. Two ways:
+
+- **The GitHub Action:** one file, nothing to install. About 2 minutes.
+- **`setup-ci`:** also lets your team comment `/proof-pr` for a new note, and keeps the settings in your repo. About 5 minutes.
 
 On another platform? Jump to [GitLab](#step-by-step-gitlab), [Azure DevOps](#step-by-step-azure-devops), [Gitea and Forgejo](#step-by-step-gitea-and-forgejo) or [Bitbucket](#step-by-step-bitbucket).
+
+### The GitHub Action
+
+**1 · Add this file** as `.github/workflows/proof-pr.yml`, then commit and push it to `main`.
+```yaml
+name: proof-pr
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+permissions:
+  contents: write   # only to save screenshots on the proof-pr-assets branch
+  pull-requests: write
+  issues: write
+concurrency:
+  group: proof-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  proof-pr:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: montbaga/proof-pr@v1
+        with:
+          ai-key: ${{ secrets.PROOF_PR_AI_KEY }}   # leave this out for no AI
+```
+
+**2 · Add your AI key** (skip it for no AI)
+
+On GitHub: **Settings → Secrets and variables → Actions → New repository secret**. Name: `PROOF_PR_AI_KEY`. Secret: your key from any AI service.
+
+**3 · Open a pull request.** proof-pr finds your tests, pages and packages by itself. For a new AI note, open **Checks** on the pull request and click **Re-run all jobs** on proof-pr.
+
+Settings in `.proof-pr.json` work here too ([Settings](#reference--troubleshooting)). Need a database or other setup first? Put your own steps before proof-pr, starting with `actions/checkout` with `ref: ${{ github.event.pull_request.head.sha }}` and `fetch-depth: 0`. proof-pr then uses that code and the packages you installed.
+
+### With setup-ci
+
+The commands are the same in PowerShell, Terminal and Git Bash.
 
 **1 · Add `/proof-pr` to Claude Code** (optional)
 ```sh
@@ -268,7 +310,7 @@ proof-pr also runs as an MCP server, the standard way AI coding tools use other 
 
 <br>
 
-The agent gets five tools: `change_info`, `prove`, `screenshots`, `check_note` and `post_note`. Nothing is posted until you say yes.
+The agent gets seven tools: `change_info`, `prove`, `screenshots`, `api_answers`, `download_size`, `check_note` and `post_note`. Nothing is posted until you say yes. proof-pr is in the [MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.montbaga/proof-pr`.
 
 **Claude Code**
 ```sh
@@ -330,6 +372,8 @@ On Windows, if a tool cannot start `npx`, use `"command": "cmd"` and put `"/c", 
 - **Every affected page, found by itself:** pages the change edits, and every page that loads a changed CSS or JavaScript file. With many pages, the comment lists all of them in a table and shows pictures of the 10 biggest changes.
 - **Apps with their own server too:** a Vite, Next.js, Astro, Nuxt, Remix or Create React App project is started with its `npm run dev` in each copy of the code, which installs its own packages first (tested on new Vite and Next.js 16 apps). For Next.js, the pages the change draws are found from the changed files (`app/blog/page.tsx` is `/blog`). The home page is photographed too when shared styles or components change.
 - **Laravel pages too:** each copy is started with `php artisan serve`, after its styles are built (`npm run build`) and its database is made (`php artisan migrate`). The pages come from `routes/web.php`: a changed view or controller gives the pages that use it, a new route its new page, and a changed layout or stylesheet the home page.
+- **API answers, before and after:** with `"api": ["/api/price"]`, the old and the new app are started, each question is asked twice (GET only), and the answers are compared part by part. Parts that differ between the two asks, like times, IDs and tokens, are left out by themselves.
+- **Download size, before and after:** with `"size": "auto"`, both copies are built and what a browser downloads is compared, gzipped, file by file. Build hashes in file names are ignored, so `app.3f9a.js` and `app.81c2.js` count as one file.
 - **Fair pictures:** animations are turned off, the new page is photographed twice to ignore parts that change on every load (like live timings), and content that only moved down is not boxed.
 - **Rules beat opinions:** when the rules find something hard to undo, the note says so, whatever the AI wrote.
 - **Tests that only look like proof:** the rules read the tests the pull request adds or changes, and list any that are turned off (`skip`, `xfail`, `#[ignore]`), left on `only`, compare a value with itself, check nothing at all, or lost checks they had before. JavaScript, TypeScript, Python, Go, PHP and Rust, plus turned-off tests in Ruby, Java, Kotlin and C#. They show in the risk part of the comment.
@@ -341,6 +385,7 @@ On Windows, if a tool cannot start `npx`, use `"command": "cmd"` and put `"/c", 
 - **The AI never runs the pull request's code** and never gets the login to your code platform. It only reads results the checks already made.
 - **A key only goes to its own service.** proof-pr never tries it anywhere else.
 - **Forks get nothing.** Pull requests from forks never get an AI note, and on GitHub, Gitea and Forgejo a `/proof-pr` comment on a fork's pull request is refused.
+- **API questions stay local.** Only GET questions, only to your app started on the computer that runs the check, never to a real server. The answers are shown in the comment, so ask only for answers that are fine to show.
 - **Nothing private is posted.** Secrets stop the post, test output is cleaned of keys and local folder paths, and on your computer you see every picture before it goes public.
 - **Merges are never blocked.** The checks are set up as optional. If the AI fails, the comment says why.
 
@@ -398,7 +443,7 @@ Nobody needs to know model names:
 | `"every-push"` | A new note on every push that changes the code. |
 | `"off"` | Only when a team member asks. |
 
-To ask for a new note: comment `/proof-pr` on GitHub, Gitea or Forgejo, click **Run** on the `proof-pr-note` job on GitLab, click **Queue** on the `proof-pr-note` check on Azure DevOps, or run the `custom: proof-pr-note` pipeline on Bitbucket.
+To ask for a new note: comment `/proof-pr` on GitHub, Gitea or Forgejo (with the GitHub Action, click **Re-run all jobs** on its check instead), click **Run** on the `proof-pr-note` job on GitLab, click **Queue** on the `proof-pr-note` check on Azure DevOps, or run the `custom: proof-pr-note` pipeline on Bitbucket.
 
 </details>
 
@@ -431,7 +476,7 @@ Keys with no stamp: save them under the service's usual name (`MISTRAL_API_KEY`,
 2. Look at the files, commit them, and push.
 3. Do the one-time step for your platform below. Add an AI key only if you want the AI note.
 
-From then on, every pull request gets one comment by itself, updated on every push.
+From then on, every pull request gets one comment by itself, updated on every push. On GitHub, [the GitHub Action](#the-github-action) is the shortest way.
 
 `setup-ci` reads your project for the details. Packages are installed with the tool your lock file belongs to: npm, pnpm, Yarn or Bun. PHP projects get PHP and Composer, and `php artisan test` (Laravel), Pest or PHPUnit as the test command. Laravel apps get screenshots too.
 
@@ -727,6 +772,8 @@ Push a branch and open a pull request into `main`. In 2 to 5 minutes one comment
 | `proof-pr info` | The facts: changed files, suggested tests, pages that changed, risk, warnings |
 | `proof-pr prove --test auto` | Runs the linked tests on the old and the new code, and prints the Proof block |
 | `proof-pr shots --page <page>` | Before and after screenshots, with the change boxed in red |
+| `proof-pr api --ask /api/health` | Asks the old and the new app the same questions (GET only) and shows what changed |
+| `proof-pr size` | Builds the old and the new code and compares what a browser downloads |
 | `proof-pr note` | Writes the whole note with your AI model |
 | `proof-pr models` | Lists the models your key can use |
 | `proof-pr check [note.md]` | Checks a note: real names, no secrets, blocks not edited |
@@ -735,7 +782,7 @@ Push a branch and open a pull request into `main`. In 2 to 5 minutes one comment
 | `proof-pr mcp` | Runs proof-pr as an MCP server for AI coding tools. `--folder` names the project |
 | `proof-pr refresh`, `proof-pr gate` | Used by the pipeline |
 
-Useful options: `--base <branch>`, `--link node_modules`, `--setup "npm ci"`, `prove --bring <file>`, `shots --selector "#card"`, `shots --serve "npm run dev" --port 5173`, `shots --phone`. Run `proof-pr --help` for the full list.
+Useful options: `--base <branch>`, `--link node_modules`, `--setup "npm ci"`, `prove --bring <file>`, `shots --selector "#card"`, `shots --serve "npm run dev" --port 5173`, `shots --phone`, `api --serve "npm start" --port 3000`, `api --ignore updatedAt`, `size --out dist`. Run `proof-pr --help` for the full list.
 
 </details>
 
@@ -749,6 +796,8 @@ Everything is optional. `setup-ci` writes a good start.
   "test": "auto",
   "link": ["node_modules"],
   "shots": "auto",
+  "api": ["/api/health"],
+  "size": "auto",
   "ai": { "quality": "best", "auto": "once" }
 }
 ```
@@ -759,6 +808,8 @@ Everything is optional. `setup-ci` writes a good start.
 | `setup` | `"npm ci"` | Runs in both copies of the code before the tests. For PHP projects `setup-ci` sets `composer install` (plus a `.env` and app key for Laravel). |
 | `link` | `["node_modules"]` | Folders reused in both copies, instead of installing twice. Not for PHP's `vendor`: each copy needs its own. |
 | `shots` | `"auto"` | `"auto"` (set by `setup-ci` when the project has web pages or runs on its own server, like Vite, Next.js or Laravel): each pull request photographs the pages it can make look different, up to 100, phone size too for up to 10. `false`: no screenshots. Or a list of pages, like `[{ "page": "index.html", "root": "site", "phone": true }]`, with `serve` and `port` for apps with their own server. |
+| `api` | `["/api/health", "/api/price?id=1"]` | Questions for the API answers part, GET only. For an app proof-pr cannot start by itself, or parts to leave out: `{ "ask": [...], "serve": "npm start", "port": 3000, "ignore": ["updatedAt"] }`. |
+| `size` | `"auto"` | Compares the download size. `"auto"` finds the build command and output folder (Vite, Next.js, Nuxt, Astro, Remix, Create React App, Parcel, Laravel). Or `{ "build": "npm run build", "out": "dist" }`. |
 | `ai` | `{ "quality": "best" }` | `service`, `model`, `url`, `quality` (`fast` or `best`), `auto` (`once`, `every-push`, `off`). |
 | `oneWay` | `[{ "path": "billing/**", "why": "moves real money" }]` | Your own hard-to-undo rules, on top of the built-in ones. |
 | `wide` | `[{ "path": "shared/**", "why": "used by every app" }]` | Files whose changes reach many places. |
@@ -794,6 +845,8 @@ The token stays in memory and goes only to that platform. If the project is publ
 - **Gitea or Forgejo: "Screenshots could not be uploaded".** The pictures are attachments, so the server must allow them: in `app.ini`, `[attachment]` must have `ENABLED = true` and `ALLOWED_TYPES` must include `.png` (both are the default). With "413", a proxy in front of the server limits the upload size: raise it, for example `client_max_body_size` in nginx.
 - **Bitbucket cannot post the comment.** Check that `PROOF_PR_BITBUCKET_TOKEN` is a secured repository variable, and that the token has **Pull requests: Write** (and **Repositories: Write** for screenshots).
 - **GitLab, Gitea, Forgejo or Bitbucket: the tests fail with "python: not found" (or another missing tool).** The jobs run in the `node:22-bookworm` image (`node:22-trixie` with PHP added, for PHP projects), which has Node but not Python, Java or Go. Change `image:` (GitLab, Bitbucket) or `container:` (Gitea, Forgejo) to a Debian or Ubuntu image that has your language and Node 18 or newer.
+- **GitHub Action: "proof-pr needs the whole history".** Your own `actions/checkout` step needs `fetch-depth: 0`. Or leave it out, and proof-pr checks out the code itself.
+- **API answers: "proof-pr does not know how to start this app".** Add the command that starts it and its port: `"api": { "ask": ["/api/health"], "serve": "npm start", "port": 3000 }`.
 - **Yarn Plug'n'Play.** Not supported yet. Add `nodeLinker: node-modules` to `.yarnrc.yml`.
 - **No test is linked to the change.** Set `"test"` in `.proof-pr.json` to your test command, for example `"npm test"`.
 - **No screenshots.** The comment's Screenshots part says why, for example that no page changed. No Screenshots part at all? Set `"shots": "auto"` in `.proof-pr.json` and run `proof-pr setup-ci` again.
@@ -829,7 +882,7 @@ The token stays in memory and goes only to that platform. If the project is publ
 
 <br><br>
 
-**proof-pr `v1.3.0`** · Built by [**Monty Bagati**](https://www.linkedin.com/in/monty-bagati-90454626/)  
+**proof-pr `v1.4.0`** · Built by [**Monty Bagati**](https://www.linkedin.com/in/monty-bagati-90454626/)  
 <sub>Apache License 2.0 · Copyright 2026 Monty Bagati</sub>
 
 </div>

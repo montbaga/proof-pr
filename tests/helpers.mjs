@@ -2,6 +2,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:net';
 import { prove } from '../scripts/lib/prove.mjs';
 import { gatherInfo } from '../scripts/lib/info.mjs';
 
@@ -75,4 +76,42 @@ export function goodNote(r, { extra = '', risk = 'Easy to undo: it is one line i
     extra,
   ].join('\n');
   return { text, proof: p, info: i };
+}
+
+export const freePort = () =>
+  new Promise((ok) => {
+    const s = createServer();
+    s.listen(0, '127.0.0.1', () => {
+      const { port } = s.address();
+      s.close(() => ok(port));
+    });
+  });
+
+// A tiny API. Every answer also has parts that change on every ask: a time, a new ID, a counter.
+const apiServer = (price, extra = '') => `import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
+let count = 0;
+const json = (res, body) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(body)); };
+createServer((req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  count++;
+  if (url.pathname === '/api/price') return json(res, { item: url.searchParams.get('item'), price: ${price}, at: new Date().toISOString(), requestId: randomUUID(), count });
+  if (url.pathname === '/api/cart') return json(res, { items: [{ id: 1, name: 'shoes | red' }], total: 1 });
+  ${extra}
+  if (url.pathname === '/') return res.end('ok');
+  res.statusCode = 404;
+  res.end('not found');
+}).listen(Number(process.env.PORT), '127.0.0.1');
+`;
+
+export function apiRepo() {
+  const r = makeRepo();
+  r.g('checkout', '-q', 'main');
+  r.write('server.mjs', apiServer(100));
+  r.commit('API');
+  r.g('checkout', '-q', 'fix');
+  r.g('rebase', '-q', 'main');
+  r.write('server.mjs', apiServer(90, "if (url.pathname === '/api/new') return json(res, { ok: true });"));
+  r.commit('Cheaper shoes, and a new question');
+  return r;
 }

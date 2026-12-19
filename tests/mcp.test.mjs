@@ -53,7 +53,7 @@ test('MCP, the older way: "initialize" first, then the tools prove a change for 
     mcp.write({ jsonrpc: '2.0', method: 'notifications/initialized' });
 
     const list = await mcp.ask('tools/list');
-    assert.deepEqual(list.result.tools.map((t) => t.name), ['change_info', 'prove', 'screenshots', 'check_note', 'post_note']);
+    assert.deepEqual(list.result.tools.map((t) => t.name), ['change_info', 'prove', 'screenshots', 'api_answers', 'download_size', 'check_note', 'post_note']);
     assert.equal(list.result.resultType, undefined, 'older clients get the older shape');
     for (const t of list.result.tools) {
       assert.equal(t.command, undefined);
@@ -97,7 +97,7 @@ test('MCP 2026-07-28: no handshake, the version in every request, and clear erro
 
     const list = await mcp.ask('tools/list', { _meta: MODERN });
     assert.equal(list.result.resultType, 'complete');
-    assert.equal(list.result.tools.length, 5);
+    assert.equal(list.result.tools.length, 7);
     assert.equal(list.result.cacheScope, 'public');
 
     const info = await mcp.ask('tools/call', { _meta: MODERN, name: 'change_info', arguments: { folder: r.dir, base: 'main' } });
@@ -143,6 +143,15 @@ test('MCP tool arguments become the same command line a person would type, and w
     '--serve=npm run dev',
     '--port=5173',
   ]);
+  assert.deepEqual(toArgs(tool('api_answers'), { ask: ['/api/price', 'GET /api/cart'], port: 3000, ignore: ['updatedAt'] }).args, [
+    'api',
+    '--ask=/api/price',
+    '--ask=GET /api/cart',
+    '--port=3000',
+    '--ignore=updatedAt',
+  ]);
+  assert.deepEqual(toArgs(tool('download_size'), { build: 'npm run build', out: ['dist'] }).args, ['size', '--build=npm run build', '--out=dist']);
+  assert.equal(toArgs(tool('download_size'), { out: 'dist' }).error, '"out" must be a list.');
   assert.deepEqual(toArgs(tool('post_note'), { yes: false, pr: 7 }).args, ['post', '--pr=7'], 'posting needs yes: true');
   assert.equal(toArgs(tool('check_note'), { file: 'note.md' }).args[1], join(dir, 'note.md'));
   assert.equal(toArgs(tool('prove'), {}).error, '"test" is required.');

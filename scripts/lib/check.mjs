@@ -171,16 +171,22 @@ export function checkNote(cwd, text, { base } = {}) {
     }
   }
 
-  // 2b. Screenshots must come from a real run of "shots", unedited, for the code as it is now.
-  for (const b of extractBlocks(md, 'shots')) {
-    const rec = b.id ? loadProof(root, b.id) : null;
-    if (!rec || rec.kind !== 'shots') {
-      errors.push(`Screenshot block "${b.id ?? 'no id'}" was not made by "shots" on this computer. Run shots and paste its block.`);
-      continue;
-    }
-    if (hashText(b.inner) !== rec.blockHash) errors.push(`Screenshot block ${b.id} was changed. Paste it exactly as shots printed it.`);
-    if (rec.headSha !== ch.headSha) {
-      errors.push(`Screenshot block ${b.id} is for older code (${short(rec.headSha)}); the branch is now at ${short(ch.headSha)}. Run shots again.`);
+  // 2b. Screenshots, API answers and download sizes must come from a real run, unedited, for the code as it is now.
+  for (const [kind, label] of [
+    ['shots', 'Screenshot'],
+    ['api', 'API answers'],
+    ['size', 'Download size'],
+  ]) {
+    for (const b of extractBlocks(md, kind)) {
+      const rec = b.id ? loadProof(root, b.id) : null;
+      if (!rec || rec.kind !== kind) {
+        errors.push(`${label} block "${b.id ?? 'no id'}" was not made by "${kind}" on this computer. Run ${kind} and paste its block.`);
+        continue;
+      }
+      if (hashText(b.inner) !== rec.blockHash) errors.push(`${label} block ${b.id} was changed. Paste it exactly as ${kind} printed it.`);
+      if (rec.headSha !== ch.headSha) {
+        errors.push(`${label} block ${b.id} is for older code (${short(rec.headSha)}); the branch is now at ${short(ch.headSha)}. Run ${kind} again.`);
+      }
     }
   }
   const pictures = shotFiles(root, md);

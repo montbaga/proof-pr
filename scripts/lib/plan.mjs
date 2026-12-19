@@ -17,6 +17,7 @@ export const planPath = (root) => join(commonDir(root), 'proof-pr', 'ai-plan.jso
 
 /** How a team member asks for a (new) AI note, in the words of each site. */
 export function askText(kind, env = process.env) {
+  if (kind === 'github' && env.PROOF_PR_ACTION === 'true') return 'open Checks on this pull request and click Re-run all jobs on proof-pr';
   if (kind === 'github') return 'comment `/proof-pr` on this pull request';
   if (kind === 'gitlab') {
     const where = env.CI_PIPELINE_URL ? `[this merge request's pipeline](${env.CI_PIPELINE_URL})` : "this merge request's pipeline";

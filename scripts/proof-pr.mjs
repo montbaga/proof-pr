@@ -36,6 +36,16 @@ Run these inside your project folder:
         [--serve "<command>" --port <n>] [--setup "<command>"] [--link <folder>]... [--no-crop] [--json]
         Photographs the page in the old code and in the new code, and marks what changed.
 
+  api   [--ask "<path>"]... [--serve "<command>" --port <n>] [--setup "<command>"] [--link <folder>]...
+        [--ignore <part>]... [--base <branch>] [--json]
+        Starts the app from the old code and from the new code, asks each question (GET only) twice on
+        each, and compares the answers part by part. Without --ask: the "api" setting in .proof-pr.json.
+
+  size  [--build "<command>"] [--out <folder>]... [--setup "<command>"] [--link <folder>]... [--base <branch>]
+        [--json]
+        Builds the old code and the new code and compares what a browser downloads (gzip). Finds the build
+        for Vite, Next.js, Astro, Nuxt, Remix, Create React App and Laravel by itself.
+
   note  [--base <branch>] [--test "<command>"] [--no-shots] [--reuse-only] [--auto]
         Writes the whole note with your AI model. Any key works: put it in PROOF_PR_AI_KEY.
         --auto (pipelines): only if the checks step decided this run needs a note.
@@ -75,10 +85,10 @@ const BOOLEAN = new Set([
   'json', 'yes', 'keep', 'no-bring-tests', 'help', 'phone', 'no-crop', 'force', 'no-post', 'open', 'no-shots', 'reuse-only', 'if-note',
   'auto', 'into-checks', 'version',
 ]);
-const REPEAT = new Set(['bring', 'link', 'page']);
+const REPEAT = new Set(['bring', 'link', 'page', 'ask', 'ignore', 'out']);
 
 function parseArgs(argv) {
-  const out = { _: [], bring: [], link: [], page: [] };
+  const out = { _: [], bring: [], link: [], page: [], ask: [], ignore: [], out: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith('--')) {
@@ -167,6 +177,42 @@ async function main() {
     for (const f of s.files) L.push(`  ${f}`);
     for (const n of s.notes) L.push(`Note: ${n}`);
     L.push('', 'Paste this block into the note exactly as it is:', '', s.block);
+    console.log(L.join('\n'));
+    return 0;
+  }
+
+  if (cmd === 'api' || cmd === 'size') {
+    // The setting in .proof-pr.json, with anything given on the command line on top.
+    const { loadConfig } = await import('./lib/config.mjs');
+    const { repoRoot, resolveBase, changeSet } = await import('./lib/git.mjs');
+    const { apiPlan, sizePlan } = await import('./lib/suggest.mjs');
+    const root = repoRoot(cwd);
+    const cfg = loadConfig(root);
+    const own = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+    const given = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => (Array.isArray(v) ? v.length : v !== undefined)));
+    const ch = changeSet(root, resolveBase(root, args.base));
+    let r;
+    if (cmd === 'api') {
+      const fromConfig = Array.isArray(cfg.api) || typeof cfg.api === 'string' ? { ask: cfg.api } : own(cfg.api);
+      const setting = { ...fromConfig, ...given({ ask: args.ask, serve: args.serve, port: args.port, setup: args.setup, link: args.link, ignore: args.ignore }) };
+      const p = apiPlan(setting, root, ch, { link: cfg.link, setup: cfg.setup });
+      if (p.error) throw new Error(p.error);
+      const { api } = await import('./lib/api.mjs');
+      r = await api(cwd, { ...p, base: args.base, timeout: args.timeout ?? cfg.timeout, keep: args.keep });
+    } else {
+      const setting = { ...own(cfg.size), ...given({ build: args.build, out: args.out, setup: args.setup, link: args.link }) };
+      const p = sizePlan(setting, root, ch, { link: cfg.link, setup: cfg.setup });
+      if (p.error) throw new Error(p.error);
+      const { size } = await import('./lib/size.mjs');
+      r = size(cwd, { ...p, base: args.base, timeout: args.timeout ?? cfg.timeout, keep: args.keep });
+    }
+    if (args.json) {
+      console.log(JSON.stringify(r, null, 2));
+      return 0;
+    }
+    const L = [r.headline];
+    for (const n of r.notes) L.push(`Note: ${n}`);
+    L.push('', 'Paste this block into the note exactly as it is:', '', r.block);
     console.log(L.join('\n'));
     return 0;
   }

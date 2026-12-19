@@ -427,6 +427,36 @@ ${azureSteps({ install, note: 'request', group })}`;
   return [checks, note];
 }
 
+/**
+ * The settings setup-ci would write for a project, worked out from its files. The GitHub Action uses them when the
+ * project has no .proof-pr.json, so one workflow file is enough.
+ */
+export function projectDefaults(root) {
+  const node = nodeInstall(root);
+  const php = phpProject(root);
+  const present = projectFiles(root).filter((f) => !f.startsWith(`${SKILL_DIR}/`));
+  const d = {};
+  if (php) d.setup = phpSetup(php);
+  if (hasWebPages(present) || devServer(root) || laravelServer(root)) d.shots = 'auto';
+  if (detectRunner(root, present)?.whole) d.test = 'auto';
+  if (node && !node.pnp) d.link = ['node_modules'];
+  return d;
+}
+
+/**
+ * For the GitHub Action, in a project without .proof-pr.json: the same as setup-ci would write. When the workflow
+ * did not install the packages, each copy of the code (old and new) installs its own, with the tool too.
+ */
+export function actionDefaults(root) {
+  const d = projectDefaults(root);
+  const install = nodeInstall(root)?.command;
+  if (d.link && install && !existsSync(join(root, 'node_modules'))) {
+    delete d.link;
+    d.setup = [install, d.setup].filter(Boolean).join(' && ');
+  }
+  return d;
+}
+
 function guard(file, force) {
   if (!force && existsSync(file) && !readFileSync(file, 'utf8').startsWith(MADE_BY)) {
     throw new Error(`${file} already exists and was not made by proof-pr. Nothing was changed. Use --force to replace it.`);

@@ -280,6 +280,19 @@ function laravelSetup(root, link, setup, committed) {
 export const MAX_AUTO_PAGES = 100;
 export const PHONE_UP_TO = 10;
 
+// The copies hold only what is committed: a lock file the pipeline just wrote is not there.
+const committedFiles = (root, ch) => (ch ? new Set(listFiles(root, ch.headSha)) : undefined);
+
+/**
+ * A dev server or a build follows a linked node_modules back to the project folder: Next.js refuses it, and Vite
+ * would write its cache there. So each copy installs its own packages instead of the linked node_modules.
+ */
+function ownPackages(root, ch, link, setup) {
+  const install = nodeInstall(root, { committed: committedFiles(root, ch) })?.copy;
+  if (!install || ![].concat(link).includes('node_modules')) return { link: [].concat(link), setup };
+  return { link: [].concat(link).filter((l) => l !== 'node_modules'), setup: [install, setup].filter(Boolean).join(' && ') };
+}
+
 /**
  * What to photograph for this change. setting: the "shots" setting.
  * - a list: exactly those pages;  - false: nothing;
@@ -289,30 +302,27 @@ export const PHONE_UP_TO = 10;
  * link and setup are the project's settings.
  */
 export function shotPlan(setting, root, ch, { link = [], setup, servers = true } = {}) {
-  // The copies hold only what is committed: a lock file the pipeline just wrote is not there.
-  const committed = () => (ch ? new Set(listFiles(root, ch.headSha)) : undefined);
-  // A dev server follows a linked node_modules back to the project folder: Next.js refuses it, and Vite would
-  // write its cache there. So each copy installs its own packages, unless the entry says how itself.
-  const ownPackages = (shot) => {
-    const install = shot.serve && shot.link === undefined && shot.setup === undefined ? nodeInstall(root, { committed: committed() })?.copy : null;
-    if (!install || ![].concat(link).includes('node_modules')) return shot;
-    return { ...shot, link: [].concat(link).filter((l) => l !== 'node_modules'), setup: [install, setup].filter(Boolean).join(' && ') };
+  // An app's own server installs its own packages in each copy, unless the entry says how itself.
+  const withPackages = (shot) => {
+    if (!shot.serve || shot.link !== undefined || shot.setup !== undefined) return shot;
+    const own = ownPackages(root, ch, link, setup);
+    return own.setup === setup ? shot : { ...shot, ...own };
   };
   if (setting === false) return { list: [], off: true };
-  if (setting !== 'auto') return { list: [].concat(setting ?? []).map(ownPackages) };
+  if (setting !== 'auto') return { list: [].concat(setting ?? []).map(withPackages) };
   const laravel = servers ? laravelServer(root) : null;
   if (laravel) {
     const all = laravelPages(root, ch);
     if (!all) return { list: [], noPage: true };
     const pages = all.slice(0, MAX_AUTO_PAGES);
-    const shot = { serve: laravel.command, port: laravel.port, page: pages, phone: pages.length <= PHONE_UP_TO, ...laravelSetup(root, link, setup, committed()) };
+    const shot = { serve: laravel.command, port: laravel.port, page: pages, phone: pages.length <= PHONE_UP_TO, ...laravelSetup(root, link, setup, committedFiles(root, ch)) };
     return { list: [shot], more: all.length - pages.length };
   }
   const s = suggestPages(root, ch);
   if (s?.serve && servers) {
     const all = serverPages(s, ch);
     const pages = all.slice(0, MAX_AUTO_PAGES);
-    return { list: [ownPackages({ serve: s.serve.command, port: s.serve.port, page: pages, phone: pages.length <= PHONE_UP_TO })], more: all.length - pages.length };
+    return { list: [withPackages({ serve: s.serve.command, port: s.serve.port, page: pages, phone: pages.length <= PHONE_UP_TO })], more: all.length - pages.length };
   }
   if (!s?.pages.length) return { list: [], noPage: true };
   if (s.serve) return { list: [], serve: s.serve };
@@ -323,4 +333,80 @@ export function shotPlan(setting, root, ch, { link = [], setup, servers = true }
 /** Does the project have web pages? Then setup-ci turns automatic screenshots on. */
 export function hasWebPages(files) {
   return files.some((f) => PAGE.test(f) && !NOT_A_PAGE.test(f));
+}
+
+const object = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+
+/**
+ * How to ask an app's API for this change. setting: the "api" setting, a list of questions ("/api/price") or
+ * { "ask": [...], "serve", "port", "setup", "link", "ignore" }. The app is started the way its screenshots are:
+ * "serve" when set, else Laravel's own server, else the dev server (Next.js, Nuxt, Remix, Astro, Vite).
+ * Returns { ask, ignore, serve, port, setup, link }, or { error }.
+ */
+export function apiPlan(setting, root, ch, { link = [], setup } = {}) {
+  const s = Array.isArray(setting) || typeof setting === 'string' ? { ask: setting } : object(setting);
+  const ask = [].concat(s.ask ?? []).filter(Boolean);
+  if (!ask.length) return { error: 'No questions to ask. Add them in .proof-pr.json, for example "api": ["/api/health"].' };
+  const base = { ask, ignore: [].concat(s.ignore ?? []) };
+  const ownLink = s.link ?? link;
+  const ownSetup = s.setup ?? setup;
+  if (s.serve) return { ...base, serve: s.serve, port: Number(s.port ?? 3000), setup: ownSetup, link: [].concat(ownLink) };
+  const laravel = laravelServer(root);
+  if (laravel) return { ...base, serve: laravel.command, port: laravel.port, ...laravelSetup(root, ownLink, ownSetup, committedFiles(root, ch)) };
+  const dev = devServer(root);
+  if (dev) {
+    const packages = s.link !== undefined || s.setup !== undefined ? { link: [].concat(ownLink), setup: ownSetup } : ownPackages(root, ch, link, setup);
+    return { ...base, serve: dev.command, port: Number(s.port ?? dev.port), ...packages };
+  }
+  return { error: 'proof-pr does not know how to start this app. Add "serve" (the command that starts it) and "port" to "api" in .proof-pr.json.' };
+}
+
+// Where each build tool puts what the browser downloads. The first folder that exists after the build is measured.
+const OUT = {
+  next: ['.next/static'],
+  nuxt: ['.output/public', 'dist'],
+  astro: ['dist'],
+  'react-scripts': ['build'],
+  remix: ['build/client', 'public/build'],
+  vite: ['dist', 'build', '.svelte-kit/output/client', 'public/build'],
+  parcel: ['dist'],
+};
+const ANY_OUT = ['dist', 'build', 'out', 'public/build'];
+
+/** A Node project's build: { build, out, tool }, or null when package.json has no build script. */
+export function buildTool(root) {
+  const pkgFile = join(root, 'package.json');
+  if (!existsSync(pkgFile)) return null;
+  let script = '';
+  try {
+    script = JSON.parse(readFileSync(pkgFile, 'utf8')).scripts?.build ?? '';
+  } catch {}
+  if (!script) return null;
+  const found = ['next', 'nuxi', 'nuxt', 'astro', 'react-scripts', 'remix', 'vite', 'parcel'].find((t) => new RegExp(`\\b${t}\\b`).test(script));
+  const tool = found === 'nuxi' ? 'nuxt' : (found ?? null);
+  // Laravel builds its styles and scripts into public/build.
+  const out = phpProject(root)?.laravel ? ['public/build'] : (OUT[tool] ?? ANY_OUT);
+  return { build: 'npm run build', out, tool };
+}
+
+/**
+ * How to build the old and the new code for the download size. setting: the "size" setting, "auto" or
+ * { "build", "out", "setup", "link" }. Each copy installs its own packages, because a build writes its cache there.
+ * Returns { build, out, setup, link }, or { error }.
+ */
+export function sizePlan(setting, root, ch, { link = [], setup } = {}) {
+  const s = object(setting);
+  const found = buildTool(root);
+  const build = s.build ?? found?.build;
+  if (!build) {
+    return { error: 'No build command found. Add one in .proof-pr.json, for example "size": { "build": "npm run build", "out": "dist" }.' };
+  }
+  const out = [].concat(s.out ?? found?.out ?? ANY_OUT);
+  if (s.link !== undefined || s.setup !== undefined) return { build, out, setup: s.setup ?? setup, link: [].concat(s.link ?? link) };
+  const install = nodeInstall(root, { committed: committedFiles(root, ch) })?.copy;
+  const ownLink = [].concat(link).filter((l) => l !== 'node_modules');
+  // A Laravel app's styles and scripts are built with Node alone: no PHP packages needed.
+  if (phpProject(root)?.laravel) return { build, out, setup: install, link: ownLink };
+  const steps = setup && install && setup.includes(install) ? [setup] : [install, setup];
+  return { build, out, setup: steps.filter(Boolean).join(' && ') || undefined, link: ownLink };
 }

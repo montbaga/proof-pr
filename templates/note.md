@@ -27,6 +27,14 @@ Related: <Issue or ticket numbers from the commits, like #12 or ABC-123. Delete 
 
 <Only if the PR changes how pages look: paste the block from shots here, exactly as it was printed. Otherwise delete this section.>
 
+## API answers
+
+<Only if you ran api: paste the block from api here, exactly as it was printed. Otherwise delete this section.>
+
+## Download size
+
+<Only if you ran size: paste the block from size here, exactly as it was printed. Otherwise delete this section.>
+
 ## Merge danger
 
 **Door:** <One-way, hard to undo after merging, or Two-way, a revert undoes it>. <Why, in one sentence. If the risk block lists anything as hard to undo, the door is One-way.>

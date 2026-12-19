@@ -10,13 +10,13 @@ import { gatherInfo } from '../scripts/lib/info.mjs';
 import { readPlan, savePlan, readNoteFailure } from '../scripts/lib/plan.mjs';
 import { run } from '../scripts/lib/run.mjs';
 import { AI_KEY_NAMES } from '../scripts/lib/ai-services.mjs';
-import { setupCi } from '../scripts/lib/setup.mjs';
+import { setupCi, projectDefaults, actionDefaults } from '../scripts/lib/setup.mjs';
 import { publishPictures } from '../scripts/lib/post.mjs';
 import { connect } from '../scripts/lib/scm.mjs';
 import { shotsDir } from '../scripts/lib/shots.mjs';
 import { encodePng } from '../scripts/lib/png.mjs';
 import { MARKER } from '../scripts/lib/github.mjs';
-import { makeRepo, goodNote } from './helpers.mjs';
+import { makeRepo, goodNote, apiRepo, freePort } from './helpers.mjs';
 
 const TOOL_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CI_ENV = [
@@ -359,6 +359,34 @@ test('GitHub: on a PR from a fork the pipeline only writes the job summary', asy
   }
 });
 
+test('GitHub Action: with no .proof-pr.json it uses what setup-ci would write, and installs what the workflow did not', async () => {
+  const r = makeRepo();
+  try {
+    r.g('remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+    r.write('package.json', JSON.stringify({ scripts: { test: 'node --test "tests/*.test.mjs"' }, devDependencies: { eslint: '^9.0.0' } }));
+    r.write('package-lock.json', '{}');
+    r.write('.gitignore', 'node_modules/\n');
+    r.commit('package');
+    assert.deepEqual(actionDefaults(r.dir), { test: 'auto', setup: 'npm ci' }, 'no packages installed: each copy of the code installs its own');
+    mkdirSync(join(r.dir, 'node_modules'));
+    assert.deepEqual(actionDefaults(r.dir), { test: 'auto', link: ['node_modules'] });
+
+    const env = event(r);
+    const gh = fakeGitHub();
+    await refresh({ cwd: r.dir, base: 'main', api: gh.api, env: { ...env, PROOF_PR_ACTION: 'true' } });
+    assert.match(gh.comments[0].body, /### Proof[\s\S]*✅ Passed/);
+    const other = fakeGitHub();
+    await refresh({ cwd: r.dir, base: 'main', api: other.api, env });
+    assert.match(other.comments[0].body, /No test command is set/, 'outside the Action, nothing is guessed');
+
+    const defaults = projectDefaults(r.dir);
+    setupCi(r.dir, { env: {} });
+    assert.deepEqual(JSON.parse(readFileSync(join(r.dir, '.proof-pr.json'), 'utf8')), defaults, 'the same settings setup-ci writes');
+  } finally {
+    r.cleanup();
+  }
+});
+
 test('GitHub: pictures are saved on their own branch and the note links to the exact commit', async () => {
   const r = makeRepo();
   try {
@@ -470,6 +498,46 @@ test('automatic screenshots: a pull request that changes no page says so, and ta
   } finally {
     r.cleanup();
   }
+});
+
+test('backend proof: the API answers and the download size go into the one comment, between screenshots and risk', async () => {
+  const r = apiRepo();
+  try {
+    const port = await freePort();
+    r.write(
+      '.proof-pr.json',
+      JSON.stringify({
+        test: 'node --test tests/math.test.mjs',
+        api: { ask: ['/api/price?item=shoes'], serve: 'node server.mjs', port },
+        size: { build: 'node -e "process.exit(0)"', out: 'dist' },
+      }),
+    );
+    r.commit('settings');
+    const gh = fakeGitHub();
+    const res = await refresh({ cwd: r.dir, base: 'main', api: gh.api, env: event(r) });
+    assert.equal(res.status, 'created');
+    const body = gh.comments.at(-1).body;
+    assert.match(body, /### Proof[\s\S]*### API answers\n\n<!-- proof-pr:api id=[0-9a-f]{12} -->\n\n\*\*API answers: 1 of 1 changed\.\*\*[\s\S]*### Download size[\s\S]*### Risk/);
+    assert.ok(body.includes('| `price` | `100` | `90` |'));
+    assert.match(body, /### Download size\n\n<!-- proof-pr:size id=[0-9a-f]{12} -->\n\n\*\*Download size: could not compare\.\*\*/);
+
+    // A setting proof-pr cannot use says so in its own part, and the rest of the comment is still made.
+    r.write('.proof-pr.json', JSON.stringify({ api: ['/api/cart'], size: 'auto' }));
+    r.commit('settings without a way to start or build');
+    const again = await refresh({ cwd: r.dir, base: 'main', api: gh.api, env: event(r) });
+    assert.match(again.body, /### API answers\n\nCould not compare: proof-pr does not know how to start this app\./);
+    assert.match(again.body, /### Download size\n\nCould not compare: No build command found\./);
+    assert.match(again.body, /### Risk/);
+  } finally {
+    r.cleanup();
+  }
+});
+
+test('the AI note in the one comment leaves out the API answers and download size the checks already show', () => {
+  const note = '## What changed\n\nCheaper.\n\n## API answers\n\n<!-- proof-pr:api id=abc -->\nx\n<!-- /proof-pr:api -->\n\n## Download size\n\nbig\n\n## Merge danger\n\nok\n';
+  const e = explanationOf(note);
+  assert.ok(!e.includes('API answers') && !e.includes('Download size') && !e.includes('big'));
+  assert.match(e, /### What changed[\s\S]*### Merge danger/);
 });
 
 test('setup-ci warns when .gitignore would quietly leave proof-pr out of the commit', () => {

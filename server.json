@@ -1,0 +1,29 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.montbaga/proof-pr",
+  "title": "proof-pr",
+  "description": "Check a code change: tests on the old and new code, screenshots, API answers, download size, risk.",
+  "repository": {
+    "url": "https://github.com/montbaga/proof-pr",
+    "source": "github"
+  },
+  "websiteUrl": "https://github.com/montbaga/proof-pr#readme",
+  "version": "1.4.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@montbaga/proof-pr",
+      "version": "1.4.0",
+      "runtimeHint": "npx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        }
+      ]
+    }
+  ]
+}

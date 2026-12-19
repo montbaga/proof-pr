@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
-// The Proof and Risk parts of a note sit between marker comments, so "check" can tell
-// whether they were pasted exactly as the tool printed them.
+// The parts of a note the tool makes (proof, screenshots, API answers, download size, risk) sit between marker
+// comments, so "check" can tell whether they were pasted exactly as the tool printed them.
 
 export const norm = (s) =>
   s
@@ -19,7 +19,7 @@ export function extractBlocks(md, kind) {
 }
 
 export function removeBlocks(md) {
-  return md.replace(/<!-- proof-pr:(proof|risk|shots)[^>]*-->[\s\S]*?<!-- \/proof-pr:\1 -->/g, '\n');
+  return md.replace(/<!-- proof-pr:(proof|risk|shots|api|size)[^>]*-->[\s\S]*?<!-- \/proof-pr:\1 -->/g, '\n');
 }
 
 /** Inline code that survives backticks inside the text. */

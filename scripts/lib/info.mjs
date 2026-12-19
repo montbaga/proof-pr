@@ -16,7 +16,27 @@ import {
 import { loadRules, findRisks, riskBlock } from './rules.mjs';
 import { findSecrets } from './secrets.mjs';
 import { loadConfig, CONFIG_FILE } from './config.mjs';
-import { suggestTests, suggestPages } from './suggest.mjs';
+import { suggestTests, suggestPages, apiPlan, buildTool } from './suggest.mjs';
+
+// Files that hold an app's API: routes, controllers, handlers, a server's main file.
+const API_FILE =
+  /(^|\/)(api|apis|routes?|controllers?|handlers?|endpoints?|resolvers?)(\/|\.[a-z]+$)|(^|\/)(server\.([cm]?[jt]s|py|rb|go)|app\.py|main\.go|route\.[cm]?[jt]s|views?\.py|urls\.py)$/i;
+// Files that end up in what a browser downloads: scripts, styles, components, and the packages they use.
+const BUNDLED = /\.(css|scss|sass|less|[cm]?[jt]sx?|vue|svelte)$|(^|\/)(package\.json|package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/i;
+
+/** Should this change get API answers or a download size? Files that suggest it, and whether the project set it up. */
+function backendHints(root, ch, config) {
+  if (ch.baseSha === ch.headSha) return { api: null, size: null };
+  const live = ch.files.filter((f) => f.status !== 'D' && !isTestFile(f.path) && !f.path.startsWith('.claude/')).map((f) => f.path);
+  const apiFiles = live.filter((p) => API_FILE.test(p));
+  const planned = config.api ? apiPlan(config.api, root, ch, { link: config.link, setup: config.setup }) : null;
+  const build = buildTool(root);
+  const sizeFiles = build ? live.filter((p) => BUNDLED.test(p)) : [];
+  return {
+    api: apiFiles.length || config.api ? { files: apiFiles, set: Boolean(config.api), ask: planned?.ask ?? [], error: planned?.error ?? null } : null,
+    size: sizeFiles.length || config.size ? { files: sizeFiles, set: Boolean(config.size), build: build?.build ?? null } : null,
+  };
+}
 
 // Text in the code that tries to talk to an AI. It could be an attempt to trick the AI writing the note.
 const INJECTION = [
@@ -73,6 +93,7 @@ export function gatherInfo(cwd, { base } = {}) {
   const config = loadConfig(root);
   const tests = ch.baseSha === ch.headSha ? null : suggestTests(root, ch);
   const pages = ch.baseSha === ch.headSha ? null : suggestPages(root, ch);
+  const backend = backendHints(root, ch, config);
 
   return {
     root,
@@ -90,6 +111,8 @@ export function gatherInfo(cwd, { base } = {}) {
     warnings,
     tests,
     pages,
+    api: backend.api,
+    size: backend.size,
     configTest: config.test ?? null,
     notePath: join(noteDir, 'note.md'),
     diffCommand: `git diff ${short(ch.baseSha)} ${short(ch.headSha)}`,
@@ -144,6 +167,17 @@ export function formatInfo(i) {
     } else {
       L.push('  Screenshots: shots --page <page to open> --phone');
     }
+  }
+  const some = (files) => `${files.slice(0, 5).join(', ')}${files.length > 5 ? ', ...' : ''}`;
+  if (i.api) {
+    L.push('', i.api.files.length ? `This PR changes API code (${some(i.api.files)}).` : `API answers are set up in ${CONFIG_FILE}.`);
+    if (i.api.set && !i.api.error) L.push(`  API answers: api   (asks the ${i.api.ask.length} question${i.api.ask.length === 1 ? '' : 's'} in ${CONFIG_FILE})`);
+    else if (i.api.set) L.push(`  API answers: ${i.api.error}`);
+    else L.push('  API answers: api --ask "/a/path/to/ask"   (GET only; add --serve "<start command>" --port <n> if proof-pr cannot start the app)');
+  }
+  if (i.size) {
+    L.push('', i.size.files.length ? `This PR can change what browsers download (${some(i.size.files)}).` : `The download size is set up in ${CONFIG_FILE}.`);
+    L.push(i.size.set ? `  Download size: size   (as set in ${CONFIG_FILE})` : `  Download size: size   (builds the old and the new code with "${i.size.build}", so it takes a few minutes)`);
   }
   L.push('', 'Read the change with:', `  ${i.diffCommand}`);
   L.push('', 'Write the note here:', `  ${i.notePath}`);

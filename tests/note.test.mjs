@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { writeNote, relatedLinks, writingProblems } from '../scripts/lib/note.mjs';
 import { prove } from '../scripts/lib/prove.mjs';
 import { checkNote } from '../scripts/lib/check.mjs';
-import { makeRepo } from './helpers.mjs';
+import { api } from '../scripts/lib/api.mjs';
+import { makeRepo, apiRepo, freePort } from './helpers.mjs';
 
 const GOOD = {
   why: 'The add function subtracted instead of adding.',
@@ -53,6 +54,24 @@ test('any model writes the explanation; the proof comes from the tool and is reu
     assert.match(note, /## Merge danger\n\n\*\*Door:\*\* Two-way, a revert undoes it\. A revert of this one line undoes it\./);
     assert.match(note, /\*\*Blast radius:\*\* callers of addNumbers\. Anything that used the wrong sum/);
     assert.match(note, /Explanation written by claude-opus-5-5 through proof-pr/);
+    assert.deepEqual(checkNote(r.dir, note, { base: 'main' }).errors, []);
+  } finally {
+    r.cleanup();
+  }
+});
+
+test('API answers made earlier go into the note as they are, and the model is told what changed', async () => {
+  const r = apiRepo();
+  try {
+    prove(r.dir, { test: 'node --test tests/math.test.mjs', base: 'main' });
+    const made = await api(r.dir, { ask: ['/api/price?item=shoes'], serve: 'node server.mjs', port: await freePort(), base: 'main' });
+    const m = fakeModel(GOOD);
+    const res = await writeNote(r.dir, { base: 'main', env, fetchImpl: m.fetchImpl, reuseOnly: true, noShots: true });
+    assert.deepEqual(res.errors, []);
+    assert.match(m.asked[0], /API answers: API answers: 1 of 1 changed\. GET \/api\/price\?item=shoes: changed \(price: 100 -> 90\)/);
+    const note = readFileSync(res.notePath, 'utf8');
+    assert.ok(note.includes(`## API answers\n\n${made.block}`));
+    assert.match(note, /The proof, API answers and risk facts come from the tool, not from the AI\./);
     assert.deepEqual(checkNote(r.dir, note, { base: 'main' }).errors, []);
   } finally {
     r.cleanup();

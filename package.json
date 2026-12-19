@@ -1,7 +1,8 @@
 {
   "name": "@montbaga/proof-pr",
-  "version": "1.3.0",
-  "description": "Pull request notes with real proof: tests on the old and new code, before and after screenshots, risk by rules, and an optional AI explanation. GitHub, GitLab, Azure DevOps, Gitea, Forgejo and Bitbucket. Also an MCP server, so AI coding tools can check their own work.",
+  "version": "1.4.0",
+  "mcpName": "io.github.montbaga/proof-pr",
+  "description": "Pull request notes with real proof: tests on the old and new code, before and after screenshots, API answers and download size before and after, risk by rules, and an optional AI explanation. GitHub (also as a GitHub Action), GitLab, Azure DevOps, Gitea, Forgejo and Bitbucket. Also an MCP server, so AI coding tools can check their own work.",
   "license": "Apache-2.0",
   "author": "Monty Bagati <bagati.monty@gmail.com>",
   "homepage": "https://github.com/montbaga/proof-pr#readme",
@@ -29,7 +30,10 @@
     "nextjs",
     "vite",
     "mcp",
-    "mcp-server"
+    "mcp-server",
+    "api",
+    "bundle-size",
+    "github-action"
   ],
   "type": "module",
   "bin": {

@@ -11,7 +11,10 @@ import { MARKER } from './github.mjs';
 import { detect, connect, upsert, ciDefaults, defaultNotePath } from './scm.mjs';
 import { publishPictures } from './post.mjs';
 import { aiAuto, askText, decidePlan, savePlan } from './plan.mjs';
-import { shotPlan } from './suggest.mjs';
+import { shotPlan, apiPlan, sizePlan } from './suggest.mjs';
+import { api as compareApi } from './api.mjs';
+import { actionDefaults } from './setup.mjs';
+import { size as compareSize } from './size.mjs';
 
 // One comment per pull request, kept up to date by the pipeline:
 //
@@ -38,7 +41,7 @@ const exactly = (sha) => `The AI note was written for this exact commit (${short
  */
 export function explanationOf(note) {
   const text = removeBlocks(String(note).replace(/\r\n/g, '\n'))
-    .replace(/^## (Proof|Screenshots)\n[\s\S]*?(?=^## |^<sub>|(?![\s\S]))/gm, '')
+    .replace(/^## (Proof|Screenshots|API answers|Download size)\n[\s\S]*?(?=^## |^<sub>|(?![\s\S]))/gm, '')
     .replace(/<!-- proof-pr(:commit [0-9a-f]+)? -->\n?/g, '');
   let fence = null;
   const lines = text.split('\n').map((l) => {
@@ -99,7 +102,9 @@ const ownComment = (comments, me) => comments.filter((c) => c.body?.startsWith(A
  */
 export async function refresh({ cwd, pr, base, api, env = process.env, post = true, note: noteWanted = 'auto' } = {}) {
   const root = repoRoot(cwd);
-  const cfg = loadConfig(root);
+  const loaded = loadConfig(root);
+  // The GitHub Action needs no settings file: without one, it uses what setup-ci would have written.
+  const cfg = env.PROOF_PR_ACTION === 'true' && !loaded.found ? { ...actionDefaults(root), ...loaded } : loaded;
   let event = null;
   if (env.GITHUB_EVENT_PATH) {
     try {
@@ -137,6 +142,20 @@ export async function refresh({ cwd, pr, base, api, env = process.env, post = tr
     }
   }
   if (shotsPlan.noPage) sections.push(['Screenshots', 'No web page changed in this pull request, so there are no screenshots.']);
+  // Backend proof, when the project turned it on: the API's answers, and what a browser downloads.
+  for (const [setting, title, plan, runIt] of [
+    [cfg.api, 'API answers', apiPlan, (p) => compareApi(root, { ...p, base: baseRef, timeout: cfg.timeout })],
+    [cfg.size, 'Download size', sizePlan, (p) => compareSize(root, { ...p, base: baseRef, timeout: cfg.timeout })],
+  ]) {
+    if (!setting) continue;
+    const p = plan(setting, root, ch, { link: cfg.link, setup: cfg.setup });
+    try {
+      if (p.error) throw new Error(p.error);
+      sections.push([title, (await runIt(p)).block]);
+    } catch (e) {
+      sections.push([title, `Could not compare: ${e.message}`]);
+    }
+  }
   sections.push(['Risk', info.riskBlock]);
 
   const checks = [

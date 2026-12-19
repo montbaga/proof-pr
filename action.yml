@@ -1,0 +1,103 @@
+name: proof-pr comment
+description: One comment on each pull request with real proof. Tests on the old and new code, screenshots, risk, optional AI note.
+author: Monty Bagati
+branding:
+  icon: check-circle
+  color: orange
+
+inputs:
+  ai-key:
+    description: Key for your AI model, to write a short note on each pull request. Leave it out for the checks only (free, no AI).
+    required: false
+    default: ''
+  github-token:
+    description: The login that reads the code and posts the comment. The workflow's own token is enough.
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Look at this run
+      id: look
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+      run: |
+        if [ "$EVENT" != pull_request ]; then
+          echo "::error title=proof-pr::proof-pr runs on pull requests only (this run started from \"$EVENT\"). Use \"on: pull_request\"."
+          exit 1
+        fi
+        if git rev-parse --git-dir > /dev/null 2>&1; then echo "checkout=false" >> "$GITHUB_OUTPUT"; else echo "checkout=true" >> "$GITHUB_OUTPUT"; fi
+        major=$(node -p 'process.versions.node.split(".")[0]' 2> /dev/null || echo 0)
+        if [ "$major" -ge 18 ]; then echo "node=false" >> "$GITHUB_OUTPUT"; else echo "node=true" >> "$GITHUB_OUTPUT"; fi
+
+    - name: Get the code of the pull request
+      if: steps.look.outputs.checkout == 'true'
+      uses: actions/checkout@v5
+      with:
+        ref: ${{ github.event.pull_request.head.sha }}
+        fetch-depth: 0
+        persist-credentials: false
+        token: ${{ inputs.github-token }}
+
+    - name: Get Node.js
+      if: steps.look.outputs.node == 'true'
+      uses: actions/setup-node@v5
+      with:
+        node-version: 22
+
+    - name: Check the code is ready
+      id: check
+      shell: bash
+      env:
+        SHA: ${{ github.event.pull_request.head.sha }}
+        BASE: ${{ github.event.pull_request.base.ref }}
+        HAS_AI_KEY: ${{ inputs.ai-key != '' }}
+      run: |
+        fail() { echo "::error title=proof-pr::$1"; exit 1; }
+        fix='Give actions/checkout "fetch-depth: 0", or leave the checkout out and proof-pr does it.'
+        if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+          git fetch --quiet --unshallow origin || fail "proof-pr needs the whole history to compare the old and the new code. $fix"
+        fi
+        git rev-parse --verify --quiet "origin/$BASE^{commit}" > /dev/null \
+          || git fetch --quiet origin "+refs/heads/$BASE:refs/remotes/origin/$BASE" \
+          || fail "The base branch origin/$BASE is missing. $fix"
+        if [ "$(git rev-parse HEAD)" != "$SHA" ]; then
+          git checkout --quiet --detach "$SHA" || fail "Could not switch to the pull request's own commit $SHA."
+        fi
+        # A run started again by hand (Re-run) is a request for a new AI note.
+        if [ "$HAS_AI_KEY" != true ]; then note=skip; elif [ "${GITHUB_RUN_ATTEMPT:-1}" -gt 1 ]; then note=request; else note=auto; fi
+        echo "note=$note" >> "$GITHUB_OUTPUT"
+
+    - name: Run the checks and update the comment
+      shell: bash
+      env:
+        PR: ${{ github.event.pull_request.number }}
+        BASE: origin/${{ github.event.pull_request.base.ref }}
+        NOTE: ${{ steps.check.outputs.note }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        PROOF_PR_AI_KEY_SET: ${{ inputs.ai-key != '' }}
+        PROOF_PR_ACTION: 'true'
+      run: node "$GITHUB_ACTION_PATH/scripts/proof-pr.mjs" refresh --pr "$PR" --base "$BASE" --note "$NOTE"
+
+    - name: Write the note with your AI model (no GitHub login, runs none of the pull request's code)
+      if: steps.check.outputs.note != 'skip'
+      shell: bash
+      env:
+        BASE: origin/${{ github.event.pull_request.base.ref }}
+        NOTE: ${{ steps.check.outputs.note }}
+        PROOF_PR_AI_KEY: ${{ inputs.ai-key }}
+      run: |
+        if [ "$NOTE" = auto ]; then auto=--auto; else auto=; fi
+        node "$GITHUB_ACTION_PATH/scripts/proof-pr.mjs" note --reuse-only --base "$BASE" $auto
+
+    - name: Post the note into the comment
+      if: ${{ !cancelled() && steps.check.outputs.note != 'skip' }}
+      shell: bash
+      env:
+        PR: ${{ github.event.pull_request.number }}
+        BASE: origin/${{ github.event.pull_request.base.ref }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        PROOF_PR_ACTION: 'true'
+      run: node "$GITHUB_ACTION_PATH/scripts/proof-pr.mjs" post --yes --if-note --into-checks --pr "$PR" --base "$BASE"
