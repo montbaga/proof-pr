@@ -78,6 +78,9 @@ test('size: builds the old and the new code, and shows what grew', () => {
     assert.ok(!b.includes('vendor.js'), 'a file that did not change is not listed');
     assert.ok(!/\| `[^`]*\.map`/.test(b), 'source maps are not counted');
     assert.match(b, /Measured folder: `dist`/);
+    assert.match(b, /<sub>Not compressed: [\d.]+ KB before, [\d.]+ KB after\. \d+ files before, \d+ after\.<\/sub>/);
+    const one = size(r.dir, { build: `node -e "require('fs').mkdirSync('one');require('fs').writeFileSync('one/a.js','let a = 1;')"`, out: 'one', base: 'main' });
+    assert.match(one.block, /1 file before, 1 after\./);
 
     const note = (block) => `## What changed\n\nA chart.\n\n## Download size\n\n${block}\n`;
     const ok = checkNote(r.dir, note(b), { base: 'main' });

@@ -206,7 +206,7 @@ export function size(cwd, opts = {}) {
       }
       if (moved.length > SHOW_FILES) L.push('', `${moved.length - SHOW_FILES} more files changed size.`);
     }
-    L.push('', `<sub>Not compressed: ${formatBytes(before.size.total.raw)} before, ${formatBytes(after.size.total.raw)} after. ${before.size.count} files before, ${after.size.count} after.</sub>`);
+    L.push('', `<sub>Not compressed: ${formatBytes(before.size.total.raw)} before, ${formatBytes(after.size.total.raw)} after. ${before.size.count} file${before.size.count === 1 ? '' : 's'} before, ${after.size.count} after.</sub>`);
     if (before.size.cutShort || after.size.cutShort) L.push('', `Only the first ${MAX_FILES} files were measured.`);
   }
   for (const d of details) L.push('', d);
