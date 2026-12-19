@@ -139,11 +139,23 @@ const ignoredBy = (list) => {
   return (path) => names.some((n) => n === path || n === lastName(path));
 };
 
+// A long line is shown from a little before its first changed character, so the change is in view.
+const around = (x, y) => {
+  if (x === undefined || y === undefined || Math.max(x.length, y.length) <= 80) return [x, y];
+  let i = 0;
+  while (i < x.length && x[i] === y[i]) i++;
+  const from = Math.max(0, i - 20);
+  return from ? [`...${x.slice(from)}`, `...${y.slice(from)}`] : [x, y];
+};
+
 const firstDifference = (x, y) => {
   const a = x.split('\n');
   const b = y.split('\n');
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    if (a[i] !== b[i]) return { line: i + 1, before: a[i], after: b[i] };
+    if (a[i] !== b[i]) {
+      const [before, after] = around(a[i], b[i]);
+      return { line: i + 1, before, after };
+    }
   }
   return null;
 };

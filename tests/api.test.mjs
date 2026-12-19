@@ -63,6 +63,10 @@ test('compareAnswers: status, new and gone, text, ignored and unstable parts', (
 
   const text = compareAnswers(twice(ask(200, 'a\nb\nc', 'text/plain')), twice(ask(200, 'a\nB\nc', 'text/plain')));
   assert.deepEqual(text.parts, [{ path: 'line 2', before: 'b', after: 'B' }]);
+  // A long line is shown from just before the change, not from its start (found on a real page).
+  const start = `<p>${'Paste an address. '.repeat(6)}Agent Customs runs `;
+  const page = compareAnswers(twice(ask(200, `${start}my test bed check now.</p>`, 'text/html')), twice(ask(200, `${start}five checks now.</p>`, 'text/html')));
+  assert.deepEqual(page.parts, [{ path: 'line 1', before: '... Agent Customs runs my test bed check now.</p>', after: '... Agent Customs runs five checks now.</p>' }]);
 
   // A part that differs between two asks of the same code is not compared.
   const noisy = compareAnswers([ask(200, { n: 1, price: 5 }), ask(200, { n: 2, price: 5 })], [ask(200, { n: 3, price: 5 }), ask(200, { n: 4, price: 5 })]);
