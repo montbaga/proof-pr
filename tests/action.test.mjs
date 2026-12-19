@@ -26,8 +26,14 @@ const CI_ENV = [
 
 function fakeGitHub({ comments = [], me = null, draft = false } = {}) {
   const calls = [];
+  const reviews = [];
   const api = async (method, path, body) => {
     calls.push(`${method} ${path}`);
+    if (method === 'GET' && path.startsWith('/repos/acme/widgets/pulls/7/comments')) return reviews.flatMap((r) => r.comments);
+    if (method === 'POST' && path === '/repos/acme/widgets/pulls/7/reviews') {
+      reviews.push(body);
+      return { id: reviews.length };
+    }
     if (method === 'GET' && path === '/repos/acme/widgets/pulls/7') return { number: 7, draft, head: { sha: 'f'.repeat(40) }, html_url: 'https://github.com/acme/widgets/pull/7' };
     if (path === '/user') {
       if (!me) {
@@ -63,7 +69,7 @@ function fakeGitHub({ comments = [], me = null, draft = false } = {}) {
     if (path === '/repos/acme/widgets/git/refs') return {};
     throw new Error(`unexpected call ${method} ${path}`);
   };
-  return { api, calls, comments };
+  return { api, calls, comments, reviews };
 }
 
 function event(r, { fork = false } = {}) {
@@ -104,6 +110,45 @@ test('GitHub: the pipeline keeps one automatic comment up to date and says when 
     assert.equal(second.status, 'updated');
     assert.equal(gh.comments.length, 2, 'still one automatic comment');
     assert.equal(note.body.includes('removedHelper'), true, "the person's note is never changed");
+  } finally {
+    r.cleanup();
+  }
+});
+
+test('GitHub: findings on single lines also go on those lines, once, and "lineNotes": false turns that off', async () => {
+  const r = makeRepo();
+  try {
+    r.write('tools/clean.sh', 'echo cleaning\n');
+    r.write('tests/math.test.mjs', "import test from 'node:test';\nimport assert from 'node:assert';\nimport { addNumbers } from '../math.mjs';\n\ntest.only('adds', () => assert.equal(addNumbers(2, 3), 5));\ntest('sure', () => assert.ok(true));\n");
+    r.write('tools/clean.sh', 'rm -rf build\n');
+    r.commit('more');
+    const head = r.g('rev-parse', 'HEAD').trim();
+    const gh = fakeGitHub();
+    const env = event(r);
+    const first = await refresh({ cwd: r.dir, base: 'main', api: gh.api, env });
+    assert.equal(first.lineNotes, 3);
+    assert.equal(gh.reviews.length, 1);
+    const review = gh.reviews[0];
+    assert.deepEqual([review.commit_id, review.event], [head, 'COMMENT']);
+    assert.match(review.body, /^proof-pr marked 3 lines worth a second look \(found by rules, not by AI\)/);
+    assert.deepEqual(
+      review.comments.map((c) => [c.path, c.line, c.side]),
+      [['tools/clean.sh', 1, 'RIGHT'], ['tests/math.test.mjs', 5, 'RIGHT'], ['tests/math.test.mjs', 6, 'RIGHT']],
+    );
+    assert.match(review.comments[0].body, /^\*\*proof-pr\*\* \(found by rules, not by AI\)\n\nDeletes files for good\.\n\n<!-- proof-pr:line [0-9a-f]{16} -->$/);
+    assert.match(review.comments[1].body, /"only" makes the test tool run just this test/);
+    assert.match(gh.comments[0].body, /### Risk[\s\S]*`tests\/math\.test\.mjs:5`/, 'the comment still lists them all');
+
+    const again = await refresh({ cwd: r.dir, base: 'main', api: gh.api, env });
+    assert.equal(again.lineNotes, 0);
+    assert.equal(gh.reviews.length, 1, 'notes already on their lines are not posted again');
+
+    r.write('.proof-pr.json', JSON.stringify({ lineNotes: false }));
+    r.commit('no line notes');
+    const off = fakeGitHub();
+    const quiet = await refresh({ cwd: r.dir, base: 'main', api: off.api, env });
+    assert.equal(quiet.lineNotes, undefined);
+    assert.ok(!off.calls.some((c) => c.includes('/reviews') || c.includes('/pulls/7/comments')));
   } finally {
     r.cleanup();
   }

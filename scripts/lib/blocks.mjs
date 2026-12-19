@@ -19,7 +19,7 @@ export function extractBlocks(md, kind) {
 }
 
 export function removeBlocks(md) {
-  return md.replace(/<!-- proof-pr:(proof|risk|shots|api|size)[^>]*-->[\s\S]*?<!-- \/proof-pr:\1 -->/g, '\n');
+  return md.replace(/<!-- proof-pr:(proof|aitest|risk|shots|api|size)[^>]*-->[\s\S]*?<!-- \/proof-pr:\1 -->/g, '\n');
 }
 
 /** Inline code that survives backticks inside the text. */

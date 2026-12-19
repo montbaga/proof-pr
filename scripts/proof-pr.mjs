@@ -7,7 +7,7 @@ import { checkNote, formatCheck } from './lib/check.mjs';
 import { postNote } from './lib/post.mjs';
 import { shots } from './lib/shots.mjs';
 import { setupCi, platformName } from './lib/setup.mjs';
-import { refresh, showNoteIsFresh, showNoteFailed, postNoteIntoChecks } from './lib/refresh.mjs';
+import { refresh, showNoteIsFresh, showNoteFailed, postNoteIntoChecks, aiTestIntoChecks } from './lib/refresh.mjs';
 import { gate } from './lib/gate.mjs';
 import { writeNote } from './lib/note.mjs';
 import { ciDefaults, pipelineWarning } from './lib/scm.mjs';
@@ -45,6 +45,10 @@ Run these inside your project folder:
         [--json]
         Builds the old code and the new code and compares what a browser downloads (gzip). Finds the build
         for Vite, Next.js, Astro, Nuxt, Remix, Create React App and Laravel by itself.
+
+  ai-test [--base <branch>] [--json]
+        For a change with no test of its own: your AI model writes one, and proof-pr runs it on the old
+        code and on the new code. Prints a block. The test is not added to your project.
 
   note  [--base <branch>] [--test "<command>"] [--no-shots] [--reuse-only] [--auto]
         Writes the whole note with your AI model. Any key works: put it in PROOF_PR_AI_KEY.
@@ -176,6 +180,7 @@ async function main() {
     const L = [`Took ${s.files.length} picture(s). They are saved here (open them to look before posting):`];
     for (const f of s.files) L.push(`  ${f}`);
     for (const n of s.notes) L.push(`Note: ${n}`);
+    if (s.loginWall.length) L.push(`Note: these pages showed a login form: ${s.loginWall.join(', ')}. See "login" in the README to let proof-pr log in.`);
     L.push('', 'Paste this block into the note exactly as it is:', '', s.block);
     console.log(L.join('\n'));
     return 0;
@@ -276,6 +281,7 @@ async function main() {
       if (why) {
         // A note left over from an earlier run on this computer must never be posted for this one.
         if (existsSync(defaultNotePath(root))) rmSync(defaultNotePath(root), { force: true });
+        (await import('./lib/ai-test.mjs')).clearAiTest(root);
         console.log(`No AI note this time: ${why}.`);
         return 0;
       }
@@ -296,6 +302,8 @@ async function main() {
       return args.auto ? 0 : 1;
     };
     clearNoteFailure(root);
+    const aiTest = await import('./lib/ai-test.mjs');
+    if (args.reuseOnly) aiTest.clearAiTest(root);
     let r;
     try {
       r = await writeNote(cwd, {
@@ -312,6 +320,24 @@ async function main() {
     }
     console.log(`\nWrote the note with ${r.model} at ${r.service}: ${r.notePath}`);
     console.log(`Proof: ${r.proof ?? 'none'}. Screenshots: ${r.shots ? 'yes' : 'no'}.`);
+    if (args.reuseOnly) {
+      // In a pipeline: a pull request with no test of its own gets one written by AI. It is only written here; the
+      // posting step runs it, without the AI key.
+      const { changeSet, resolveBase } = await import('./lib/git.mjs');
+      const { loadConfig } = await import('./lib/config.mjs');
+      const ch = changeSet(root, resolveBase(root, args.base));
+      const plan = aiTest.aiTestPlan(root, ch, loadConfig(root));
+      if (plan.runner) {
+        try {
+          const t = await aiTest.writeAiTest(root, ch, plan, { log: (m) => console.log(m) });
+          console.log(t.none ? `No test written by AI: ${t.reason}.` : `The AI wrote a test: ${t.path}. The next step runs it.`);
+        } catch (e) {
+          console.log(`No test written by AI: ${e.message}`);
+        }
+      } else {
+        console.log(`No test written by AI: ${plan.why}.`);
+      }
+    }
     if (r.errors.length) {
       console.log(`\nThe note still has problems (it will not be posted until they are fixed):\n${r.errors.map((e) => `  - ${e}`).join('\n')}`);
       return failed('the note did not pass the checks; see the pipeline log');
@@ -320,7 +346,43 @@ async function main() {
     return 0;
   }
 
+  if (cmd === 'ai-test') {
+    const { repoRoot, changeSet, resolveBase, shownBase } = await import('./lib/git.mjs');
+    const { loadConfig } = await import('./lib/config.mjs');
+    const { aiTestPlan, writeAiTest, runAiTest } = await import('./lib/ai-test.mjs');
+    const root = repoRoot(cwd);
+    const baseRef = resolveBase(root, args.base);
+    const ch = changeSet(root, baseRef);
+    if (ch.baseSha === ch.headSha) throw new Error(`Nothing to test: this branch has nothing that ${shownBase(baseRef)} does not have.`);
+    const cfg = loadConfig(root);
+    const plan = aiTestPlan(root, ch, cfg);
+    if (!plan.runner) throw new Error(`No test written by AI: ${plan.why}.`);
+    const t = await writeAiTest(root, ch, plan, { log: (m) => console.log(m) });
+    if (t.none) {
+      console.log(`No test written by AI: ${t.reason}.`);
+      return 1;
+    }
+    console.log(`The AI wrote ${t.path}. Running it on the old and the new code.`);
+    const p = runAiTest(root, ch, plan, t, { base: args.base, cfg });
+    if (args.json) {
+      console.log(JSON.stringify(p, null, 2));
+      return 0;
+    }
+    console.log(['', `Verdict: ${p.label}. ${p.meaning}`, '', 'Paste this block into the note exactly as it is:', '', p.block].join('\n'));
+    return 0;
+  }
+
   if (cmd === 'post') {
+    if (args.intoChecks && args.yes) {
+      // The test the AI wrote in this run (if any) runs here, without the AI key, and goes into the comment.
+      try {
+        const t = await aiTestIntoChecks({ cwd, pr: args.pr, base: args.base });
+        if (t.status === 'updated') console.log(`Put the test written by AI into the comment${t.verdict ? ` (${t.verdict})` : ''}.`);
+        if (t.status === 'too-long') console.log('The test written by AI did not fit into the comment.');
+      } catch (e) {
+        console.log(pipelineWarning(`Could not run the test written by AI (${e.message}).`));
+      }
+    }
     if (args.ifNote) {
       const { existsSync } = await import('node:fs');
       const { defaultNotePath } = await import('./lib/scm.mjs');
@@ -443,6 +505,8 @@ async function main() {
     if (r.plan) console.log(`AI note in this run: ${r.plan.write ? 'yes' : 'no'} (${r.plan.why}).`);
     if (r.url) console.log(`${r.status === 'created' ? 'Posted' : 'Updated'} the automatic comment: ${r.url}`);
     else if (r.reason) console.log(r.reason);
+    if (r.lineNotes) console.log(`Put ${r.lineNotes === 1 ? 'a note' : `${r.lineNotes} notes`} on the lines they are about.`);
+    if (r.lineNotesFailed) console.log(pipelineWarning(`Could not put the notes on their lines (${r.lineNotesFailed}). They are in the comment.`));
     // The step stays green so proof-pr never blocks a merge, but a failed post shows as a warning on the run.
     if (r.postFailed) console.log(pipelineWarning(r.reason));
     if (r.body && (args.noPost || r.status === 'summary-only')) console.log(`\n${r.body}`);

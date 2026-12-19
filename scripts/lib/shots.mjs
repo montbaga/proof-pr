@@ -9,6 +9,10 @@ import { comparePng, cropRows, pngSize } from './png.mjs';
 import { hashText, codeSpan } from './blocks.mjs';
 import { saveRecord, newId } from './prove.mjs';
 import { detect } from './scm.mjs';
+import { loadConfig } from './config.mjs';
+import { loginPlan, hideSecrets, LOGIN_PAGE } from './login.mjs';
+
+const LOGIN_HELP = 'https://github.com/montbaga/proof-pr#pages-behind-a-login';
 
 export const SHOT_LINK = /proof-pr-shot:\/\/([0-9a-f]{12})\/([\w.-]+\.png)/g;
 export const shotsDir = (root, id) => join(commonDir(root), 'proof-pr', 'shots', id);
@@ -47,6 +51,7 @@ const SHOW_ALL = 6;
 const SHOW_CHANGED = 10;
 
 function shortStatus(e) {
+  if (e.loginWall) return 'login form';
   if (e.before.missing && e.after.missing) return 'not found';
   if (e.before.missing) return 'new page';
   if (e.after.missing) return 'gone';
@@ -62,6 +67,10 @@ export async function shots(cwd, opts = {}) {
   const baseRef = resolveBase(root, opts.base);
   const ch = changeSet(root, baseRef);
   if (ch.baseSha === ch.headSha) throw new Error(`Nothing to compare: this branch has nothing that ${shownBase(baseRef)} does not have.`);
+  // Pages behind a login: an app with its own server can be logged in to first (the "login" setting).
+  const loginSetting = opts.login !== undefined ? opts.login : opts.serve ? loadConfig(root).login : undefined;
+  const login = opts.serve && loginSetting ? loginPlan(loginSetting, opts.env ?? process.env) : null;
+  if (login?.error) throw new Error(login.error);
 
   // Azure DevOps, Bitbucket, Gitea and Forgejo show comments in a narrow column, where two pictures side by side
   // become small. There they go one under the other, each as wide as the comment. "layout": "side" or "stacked" chooses.
@@ -103,6 +112,8 @@ export async function shots(cwd, opts = {}) {
       diff: diff && { changed: diff.changed, percent: diff.percent, boxes: diff.boxes?.length ?? 0 },
       text: describe(diff, before, after),
       changed: !diff || diff.changed > 0,
+      // The page showed a login form, but it is not a login page itself: it needs a login to be seen.
+      loginWall: Boolean(before.loginForm || after.loginForm) && !LOGIN_PAGE.test(page),
       names: [],
       lines: null,
     };
@@ -188,22 +199,33 @@ export async function shots(cwd, opts = {}) {
     }
     const shotOptions = (view) => ({ ...view, full: !opts.selector, selector: opts.selector, waitMs: Number(opts.wait ?? 400) });
     if (opts.serve) {
-      // An app with its own server: one copy at a time, on its port.
+      // An app with its own server: one copy at a time, on its port, each in a browser session of its own, so the
+      // old and the new app never see each other's cookies or login.
       const raw = {};
       for (const side of sides) {
         const server = await startServer(opts.serve, { cwd: wt.sides[side].dir, port: Number(opts.port ?? 3000) });
+        const session = await browser.session();
         try {
+          let notLoggedIn = null;
+          if (login) {
+            try {
+              await session.login({ url: `http://${server.host}:${server.port}${login.page}`, fields: login.fields, click: login.click });
+            } catch (e) {
+              notLoggedIn = { png: null, missing: `proof-pr could not log in: ${hideSecrets(e.message, login.secrets).replace(/\.$/, '')}` };
+            }
+          }
           for (const page of pages) {
             for (const [viewName, view] of views) {
               const key = `${page}|${viewName}`;
               raw[key] ??= {};
               const url = `http://${server.host}:${server.port}/${page.replace(/^\/+/, '')}`;
-              raw[key][side] = await browser.shoot(url, shotOptions(view));
+              raw[key][side] = notLoggedIn ?? (await session.shoot(url, shotOptions(view)));
               // The new page is photographed twice: what differs between the two changes on every load.
-              if (side === 'after' && raw[key].after.png) raw[key].afterAgain = (await browser.shoot(url, shotOptions(view))).png;
+              if (side === 'after' && raw[key].after.png) raw[key].afterAgain = (await session.shoot(url, shotOptions(view))).png;
             }
           }
         } finally {
+          await session.close();
           await server.close();
         }
       }
@@ -268,11 +290,27 @@ export async function shots(cwd, opts = {}) {
   const facts = [];
   if (opts.serve) facts.push(`- Served with ${codeSpan(opts.serve)} on port ${Number(opts.port ?? 3000)}`);
   else if (siteRoot !== '.') facts.push(`- Pages served from ${codeSpan(siteRoot)}`);
+  if (login) facts.push(`- Logged in on ${codeSpan(login.page)} first, in a browser session of its own for the old and for the new code`);
   if (opts.setup) facts.push(`- Setup command (run on both): ${codeSpan(opts.setup)}`);
   if (wt.linked.length) facts.push(`- Linked from the project folder (the same for both): ${wt.linked.map(codeSpan).join(', ')}`);
   facts.push('- Animations were turned off so both pictures are taken the same way, and the new page was photographed twice to spot parts that change on every load.');
 
-  const inner = [...facts, '', ...(table.length ? [table.join('\n'), ''] : []), sections.join('\n\n')].join('\n').trimEnd();
+  // Pages that only showed a login form: say so, and how to let proof-pr in.
+  const walls = [...new Set(entries.filter((e) => e.loginWall).map((e) => e.page))];
+  const lock = [];
+  if (walls.length && opts.serve) {
+    const n = walls.length;
+    const list = `${walls.slice(0, 8).map(codeSpan).join(', ')}${n > 8 ? `, and ${n - 8} more` : ''}`;
+    const which = n === 1 ? 'A page' : `${n} pages`;
+    lock.push(
+      login
+        ? `🔒 **${which} still showed a login form after proof-pr logged in:** ${list}. Check the \`"login"\` setting in \`.proof-pr.json\`.`
+        : `🔒 **${which} showed a login form instead of the page:** ${list}. proof-pr only saw the login screen. To photograph ${n === 1 ? 'it' : 'them'}, give proof-pr a test user: add \`"login"\` to \`.proof-pr.json\` ([how](${LOGIN_HELP})).`,
+      '',
+    );
+  }
+
+  const inner = [...facts, '', ...lock, ...(table.length ? [table.join('\n'), ''] : []), sections.join('\n\n')].join('\n').trimEnd();
   const block = `<!-- proof-pr:shots id=${id} -->\n\n${inner}\n\n<!-- /proof-pr:shots -->`;
   const record = {
     id,
@@ -282,6 +320,7 @@ export async function shots(cwd, opts = {}) {
     headSha: ch.headSha,
     pages,
     files,
+    loginWall: walls,
     summary: entries.filter((e) => e.changed).slice(0, 20).map((e) => `${e.page} (${e.viewName}): ${e.text}`),
     block,
     blockHash: hashText(inner),
@@ -293,6 +332,7 @@ export async function shots(cwd, opts = {}) {
     block,
     files: files.map((f) => join(outDir, f)),
     changed: sections.length,
+    loginWall: walls,
     notes: wt.notes,
     cleaned,
     record,

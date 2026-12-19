@@ -89,7 +89,7 @@ export function relatedLinks(commits, branch = '') {
   return [...found].slice(0, 8);
 }
 
-function assemble({ answer, proofBlock, proofText, shotBlocks, apiBlock, sizeBlock, riskBlock, model, oneWay = false, links = [] }) {
+function assemble({ answer, proofBlock, proofText, aiTestBlock, shotBlocks, apiBlock, sizeBlock, riskBlock, model, oneWay = false, links = [] }) {
   const L = [];
   if (links.length) L.push(`Related: ${links.join(', ')}`, '');
   L.push('## What changed', '', answer.why);
@@ -103,6 +103,7 @@ function assemble({ answer, proofBlock, proofText, shotBlocks, apiBlock, sizeBlo
   }
   L.push('', '**Special things to note**', '', ...(answer.notes.length ? answer.notes.map((n) => `- ${n}`) : ['- None.']));
   L.push('', '## Proof', '', proofBlock ?? proofText);
+  if (aiTestBlock) L.push('', '## Proof by a test written by AI', '', aiTestBlock);
   if (shotBlocks.length) L.push('', '## Screenshots', '', ...shotBlocks.flatMap((b, i) => (i ? ['', b] : [b])));
   if (apiBlock) L.push('', '## API answers', '', apiBlock);
   if (sizeBlock) L.push('', '## Download size', '', sizeBlock);
@@ -122,7 +123,8 @@ function assemble({ answer, proofBlock, proofText, shotBlocks, apiBlock, sizeBlo
   }
   const drawnBy = answer.drawingByTool ? ' The drawing was made by proof-pr from the change itself.' : '';
   const made = ['proof', shotBlocks.length && 'screenshots', apiBlock && 'API answers', sizeBlock && 'download size'].filter(Boolean);
-  L.push('', `<sub>Explanation written by ${model} through proof-pr.${drawnBy} The ${[...made, 'risk facts'].join(', ').replace(/, ([^,]+)$/, ' and $1')} come from the tool, not from the AI.</sub>`);
+  const aiTest = aiTestBlock ? ' The test under "Proof by a test written by AI" was written by AI; its result comes from the tool.' : '';
+  L.push('', `<sub>Explanation written by ${model} through proof-pr.${drawnBy} The ${[...made, 'risk facts'].join(', ').replace(/, ([^,]+)$/, ' and $1')} come from the tool, not from the AI.${aiTest}</sub>`);
   return `${L.join('\n')}\n`;
 }
 
@@ -157,13 +159,15 @@ export async function writeNote(cwd, { base, test, noShots = false, reuseOnly = 
   const proofText = testCommand
     ? 'No automatic proof was made for this version of the code.'
     : 'No automatic proof: no test command is set for this project, and no test is clearly linked to this change.';
+  // A test written by AI, when "ai-test" (or the pipeline) ran one for exactly this code.
+  const aiTest = latestRecord(root, 'aitest', ids);
 
   // 2. Screenshots: reuse, or take them when pages change and a browser is here.
   let shot = latestRecord(root, 'shots', ids);
   if (!shot && !reuseOnly && !noShots && findBrowser()) {
     // With no setting, the same as "auto": only the pages this change touches. An app's own server is started only
     // when the project set "auto" itself.
-    const plan = shotPlan(cfg.shots ?? 'auto', root, ch, { link: cfg.link, setup: cfg.setup, servers: cfg.shots === 'auto' });
+    const plan = shotPlan(cfg.shots ?? 'auto', root, ch, { link: cfg.link, setup: cfg.setup, servers: cfg.shots === 'auto', seed: Boolean(cfg.login) });
     for (const w of plan.list) {
       try {
         log(`Taking screenshots of ${[].concat(w.page).join(', ')}`);
@@ -204,6 +208,7 @@ export async function writeNote(cwd, { base, test, noShots = false, reuseOnly = 
     `Commits:\n${info.commits.slice(0, 30).map((c) => `  ${c}`).join('\n')}${info.commits.length > 30 ? `\n  ...and ${info.commits.length - 30} more` : ''}`,
     `Changed files (${files.length}):\n${files.slice(0, 150).join('\n')}${files.length > 150 ? `\n  ...and ${files.length - 150} more` : ''}`,
     `Proof: ${proof ? `${proof.label}. ${proof.meaning}` : proofText}`,
+    ...(aiTest ? [`Test written by AI: ${aiTest.label}. ${aiTest.meaning}`] : []),
     `Screenshots: ${shot ? shot.summary?.join(' ') || 'taken' : 'none'}`,
     ...(backend.api ? [`API answers: ${backend.api.headline} ${backend.api.summary.slice(0, 10).join('; ')}`] : []),
     ...(backend.size ? [`Download size: ${backend.size.headline}`] : []),
@@ -254,7 +259,7 @@ export async function writeNote(cwd, { base, test, noShots = false, reuseOnly = 
       problems = [`The answer was not the JSON object asked for (${e.message}).`];
       continue;
     }
-    text = assemble({ answer, proofBlock: proof?.block, proofText, shotBlocks: shot ? [shot.block] : [], apiBlock: backend.api?.block, sizeBlock: backend.size?.block, riskBlock: info.riskBlock, model: settings.model, oneWay: info.risk.oneWay.length > 0, links });
+    text = assemble({ answer, proofBlock: proof?.block, proofText, aiTestBlock: aiTest?.block, shotBlocks: shot ? [shot.block] : [], apiBlock: backend.api?.block, sizeBlock: backend.size?.block, riskBlock: info.riskBlock, model: settings.model, oneWay: info.risk.oneWay.length > 0, links });
     const errors = checkNote(root, text, { base }).errors;
     checkErrors = errors;
     // Long, tangled sentences go back to the model too. They never block the note: after the last try it is kept.
@@ -273,7 +278,7 @@ export async function writeNote(cwd, { base, test, noShots = false, reuseOnly = 
     const changed = new Set(ch.files.map((f) => f.path));
     answer = { ...answer, drawing: autoDrawing(ch), drawingByTool: true, startHere: answer.startHere.filter((s) => changed.has(s.file)) };
     const build = () =>
-      assemble({ answer, proofBlock: proof?.block, proofText, shotBlocks: shot ? [shot.block] : [], apiBlock: backend.api?.block, sizeBlock: backend.size?.block, riskBlock: info.riskBlock, model: settings.model, oneWay: info.risk.oneWay.length > 0, links });
+      assemble({ answer, proofBlock: proof?.block, proofText, aiTestBlock: aiTest?.block, shotBlocks: shot ? [shot.block] : [], apiBlock: backend.api?.block, sizeBlock: backend.size?.block, riskBlock: info.riskBlock, model: settings.model, oneWay: info.risk.oneWay.length > 0, links });
     text = build();
     problems = checkNote(root, text, { base }).errors;
     if (problems.length) {

@@ -1,6 +1,6 @@
 {
   "name": "@montbaga/proof-pr",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "mcpName": "io.github.montbaga/proof-pr",
   "description": "Pull request notes with real proof: tests on the old and new code, before and after screenshots, API answers and download size before and after, risk by rules, and an optional AI explanation. GitHub (also as a GitHub Action), GitLab, Azure DevOps, Gitea, Forgejo and Bitbucket. Also an MCP server, so AI coding tools can check their own work.",
   "license": "Apache-2.0",

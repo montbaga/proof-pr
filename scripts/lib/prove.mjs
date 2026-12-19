@@ -27,6 +27,25 @@ const VERDICTS = {
   'setup-failed': ['SETUP FAILED', 'Setting up the project failed, so the test did not run.'],
 };
 
+// A test written by AI shows that the change changes what the code does, the way the AI read the change. It does
+// not show the change is right, so its verdicts say so.
+const AI_VERDICTS = {
+  fixed: [
+    'CHANGED (test written by AI)',
+    'A test written by AI fails on the old code and passes with this PR. This shows the PR changes what the code does, the way the AI understood it. It does not show the change is right: read the test below to see what it expects.',
+  ],
+  'still-passes': ['NO DIFFERENCE (test written by AI)', 'The test written by AI passes on both the old and the new code, so it shows nothing about this change.'],
+  broken: [
+    'AI TEST FAILS',
+    'The test written by AI passes on the old code but fails with this PR. Either the PR breaks what the test checks, or the AI misread the change: read the test below.',
+  ],
+  'still-fails': ['AI TEST FAILS', 'The test written by AI fails on both the old and the new code. The test is probably wrong, so it shows nothing about this change.'],
+  timeout: ['TOO SLOW', 'The test written by AI took too long and was stopped.'],
+  'setup-failed': ['SETUP FAILED', 'Setting up the project failed, so the test written by AI did not run.'],
+};
+
+const LANGUAGE = { js: 'js', mjs: 'js', cjs: 'js', jsx: 'jsx', ts: 'ts', mts: 'ts', cts: 'ts', tsx: 'tsx', py: 'python', go: 'go', php: 'php', rb: 'ruby', rs: 'rust' };
+
 // Lines that name a failing test, for the common test tools.
 const FAIL_LINES = [
   /^\s*not ok \d+ - (.+?)(?:\s+# .*)?$/, // TAP: node --test outside a terminal, tape
@@ -103,6 +122,38 @@ function details(title, out) {
   return [`<details><summary>${label}</summary>`, '', `${f}text`, body, f, '', '</details>'].join('\n');
 }
 
+// The test written by AI travels with the comment, so later pushes can run it again without asking the AI.
+const AI_DATA = 'proof-pr:aitest-code';
+
+function aiTestDetails(ai, command) {
+  const f = fence(ai.code);
+  const ext = ai.path.slice(ai.path.lastIndexOf('.') + 1).toLowerCase();
+  const data = { path: ai.path, code: ai.code, checks: ai.checks ?? '', model: ai.model, commit: ai.commit, command };
+  return [
+    `<details><summary>The test written by AI. To keep it, add it to the pull request as <code>${ai.path}</code></summary>`,
+    '',
+    `${f}${LANGUAGE[ext] ?? ''}`,
+    ai.code.replace(/\s+$/, ''),
+    f,
+    '',
+    '</details>',
+    '',
+    `<!-- ${AI_DATA} ${Buffer.from(JSON.stringify(data)).toString('base64')} -->`,
+  ].join('\n');
+}
+
+/** The test written by AI that a comment carries, or null. */
+export function readAiTestData(md) {
+  const m = new RegExp(`<!-- ${AI_DATA} ([A-Za-z0-9+/=]+) -->`).exec(md ?? '');
+  if (!m) return null;
+  try {
+    const d = JSON.parse(Buffer.from(m[1], 'base64').toString('utf8'));
+    return d && typeof d.path === 'string' && typeof d.code === 'string' && typeof d.command === 'string' ? d : null;
+  } catch {
+    return null;
+  }
+}
+
 export function saveRecord(root, record) {
   const dir = join(commonDir(root), 'proof-pr', 'proofs');
   mkdirSync(dir, { recursive: true });
@@ -163,7 +214,12 @@ export function prove(cwd, opts = {}) {
     }
   }
 
-  const wt = openWorktrees(root, ch, { bring, remove, link: opts.link ?? [] });
+  // A test written by AI is put into both copies, as a new file that is not part of the PR.
+  const ai = opts.ai ?? null;
+  const table = ai ? AI_VERDICTS : VERDICTS;
+  const kind = ai ? 'aitest' : 'proof';
+  const extra = ai ? [{ path: ai.path, text: ai.code }] : [];
+  const wt = openWorktrees(root, ch, { bring, remove, link: opts.link ?? [], extra });
   const { before, after } = wt.sides;
   let cleaned = false;
   try {
@@ -185,7 +241,7 @@ export function prove(cwd, opts = {}) {
 
   const output = (s) => tail(s.run ? s.run.output : s.setup.output, wt.clean, !passed(s.run));
   const weak = verdict === 'fixed' && MISSING_FILE.test(before.run.output) && !WRONG_RESULT.test(before.run.output);
-  let meaning = VERDICTS[verdict][1];
+  let meaning = table[verdict][1];
   if (weak) {
     meaning +=
       ' But the old code failed because a file, function or tool was missing, not because of a wrong result, so this is weaker proof.';
@@ -193,7 +249,14 @@ export function prove(cwd, opts = {}) {
 
   const id = newId();
   const picked = auto ? (subset ? ' (picked by proof-pr: only the tests linked to this change)' : ' (picked by proof-pr)') : '';
-  const facts = [`- Test command: ${codeSpan(opts.test)}${picked}`];
+  const facts = [];
+  if (ai) {
+    facts.push(
+      `- Written by AI (${codeSpan(ai.model)}) for commit ${codeSpan(short(ai.commit))}, because this pull request has no test of its own. The test is not part of the pull request.`,
+    );
+    if (ai.checks) facts.push(`- What it checks, in the AI's words: ${ai.checks}`);
+  }
+  facts.push(`- Test command: ${codeSpan(opts.test)}${picked}`);
   if (opts.setup) facts.push(`- Setup command (run on both): ${codeSpan(opts.setup)}`);
   if (bring.length) facts.push(`- Test files from this PR, copied into the old code: ${bring.map(codeSpan).join(', ')}`);
   if (wt.linked.length) facts.push(`- Linked from the project folder (the same for both): ${wt.linked.map(codeSpan).join(', ')}`);
@@ -211,7 +274,7 @@ export function prove(cwd, opts = {}) {
   }
 
   const inner = [
-    `**Verdict: ${VERDICTS[verdict][0]}.** ${meaning}`,
+    `**Verdict: ${table[verdict][0]}.** ${meaning}`,
     '',
     ...facts,
     '',
@@ -224,19 +287,20 @@ export function prove(cwd, opts = {}) {
     details('Before', output(before)),
     '',
     details('After', output(after)),
+    ...(ai ? ['', aiTestDetails(ai, opts.test)] : []),
   ].join('\n');
-  const block = `<!-- proof-pr:proof id=${id} -->\n\n${inner}\n\n<!-- /proof-pr:proof -->`;
+  const block = `<!-- proof-pr:${kind} id=${id} -->\n\n${inner}\n\n<!-- /proof-pr:${kind} -->`;
 
   const record = {
     id,
-    kind: 'proof',
+    kind,
     verdict,
     weak,
     baseRef,
     baseSha: ch.baseSha,
     headSha: ch.headSha,
     command: opts.test,
-    label: VERDICTS[verdict][0],
+    label: table[verdict][0],
     meaning,
     blockHash: hashText(inner),
     block,
@@ -247,7 +311,7 @@ export function prove(cwd, opts = {}) {
   return {
     id,
     verdict,
-    label: VERDICTS[verdict][0],
+    label: table[verdict][0],
     meaning,
     weak,
     brought: bring,

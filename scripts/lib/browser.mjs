@@ -131,6 +131,16 @@ export class Cdp {
   }
 }
 
+// Where the page ended up, whether it shows a password field (a login form), and whether it finished loading.
+const PAGE_FACTS = `(() => { const shown = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
+  return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+  return { path: location.pathname, loginForm: [...document.querySelectorAll('input[type=password]')].some(shown),
+    ready: document.readyState === 'complete' }; })()`;
+
+// The first field on the page that is shown and matches one of these selectors, in this order.
+const FIND_FIELD = `(list) => { for (const sel of list) { for (const el of document.querySelectorAll(sel)) {
+  const r = el.getBoundingClientRect(); if (r.width > 0 && r.height > 0 && !el.disabled) return el; } } return null; }`;
+
 // Stops animations, blinking cursors and smooth scrolling so the same page always gives the same picture.
 const CALM_CSS =
   '*,*::before,*::after{animation-duration:0s!important;animation-delay:0s!important;transition:none!important;caret-color:transparent!important;scroll-behavior:auto!important}';
@@ -196,9 +206,9 @@ export async function launchBrowser(path = findBrowser()) {
   const cdp = new Cdp(ws);
   child.once('exit', () => cdp.fail('The browser stopped.'));
 
-  /** One try at one picture. Returns { png, status, missing }. */
-  async function shootOnce(url, { width = 1280, height = 900, mobile = false, full = false, selector, waitMs = 400, timeoutMs = 30000 } = {}) {
-    const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank' });
+  /** One try at one picture. Returns { png, status, missing, path, loginForm }. */
+  async function shootOnce(url, { width = 1280, height = 900, mobile = false, full = false, selector, waitMs = 400, timeoutMs = 30000 } = {}, browserContextId) {
+    const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank', ...(browserContextId ? { browserContextId } : {}) });
     const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
     const s = (method, params) => cdp.send(method, params, sessionId);
     let onResponse = null;
@@ -228,7 +238,9 @@ export async function launchBrowser(path = findBrowser()) {
         expression: 'document.fonts ? document.fonts.ready.then(() => true) : true',
         awaitPromise: true,
       });
-      if (status !== null && status >= 400) return { png: null, status, missing: `the page answered ${status}` };
+      const facts = (await s('Runtime.evaluate', { expression: PAGE_FACTS, returnByValue: true })).result.value ?? {};
+      const seen = { path: facts.path ?? null, loginForm: Boolean(facts.loginForm) };
+      if (status !== null && status >= 400) return { png: null, status, missing: `the page answered ${status}`, ...seen };
       if (full || selector) {
         // Scroll through the page once, so parts that only appear when scrolled into view are shown.
         await s('Runtime.evaluate', {
@@ -248,7 +260,7 @@ export async function launchBrowser(path = findBrowser()) {
             const b = el.getBoundingClientRect(); return { x: b.left + scrollX, y: b.top + scrollY, width: b.width, height: b.height }; })()`,
         });
         const box = r.result.value;
-        if (!box || box.width < 1 || box.height < 1) return { png: null, status, missing: `nothing matches ${selector}` };
+        if (!box || box.width < 1 || box.height < 1) return { png: null, status, missing: `nothing matches ${selector}`, ...seen };
         clip = {
           x: Math.max(0, Math.floor(box.x)),
           y: Math.max(0, Math.floor(box.y)),
@@ -265,25 +277,95 @@ export async function launchBrowser(path = findBrowser()) {
         format: 'png',
         ...(clip ? { clip, captureBeyondViewport: true } : {}),
       });
-      return { png: Buffer.from(shot.data, 'base64'), status, missing: null };
+      return { png: Buffer.from(shot.data, 'base64'), status, missing: null, ...seen };
     } finally {
       if (onResponse) cdp.listeners.delete(onResponse);
       await cdp.send('Target.closeTarget', { targetId }, undefined, 10000).catch(() => {});
     }
   }
 
+  /** When the browser does not answer, the picture is tried once more in a new tab. */
+  async function shoot(url, options, browserContextId) {
+    try {
+      return await shootOnce(url, options, browserContextId);
+    } catch (e) {
+      if (cdp.closed || !e.message.startsWith(NO_ANSWER)) throw e;
+      return shootOnce(url, options, browserContextId);
+    }
+  }
+
+  /** Log in on the page at url in this browser session, the way a person would. The password is never shown. */
+  async function login(browserContextId, { url, fields, click, timeoutMs = 20000 }) {
+    const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank', browserContextId });
+    const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
+    const s = (method, params) => cdp.send(method, params, sessionId);
+    const evaluate = async (expression) => (await s('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value;
+    try {
+      await s('Page.enable');
+      const loaded = cdp.waitFor('Page.loadEventFired', sessionId, timeoutMs);
+      loaded.catch(() => {});
+      const nav = await s('Page.navigate', { url });
+      if (nav.errorText) throw new Error(`Could not open the login page ${url}: ${nav.errorText}`);
+      await loaded;
+      const loginPath = (await evaluate(PAGE_FACTS))?.path;
+      for (const f of fields) {
+        // The field gets the text as if typed, so apps that listen to typing (React, Vue) see it too.
+        const found = await evaluate(`(() => { const el = (${FIND_FIELD})(${JSON.stringify(f.find)}); if (!el) return false;
+          el.focus(); if (el.select) el.select(); return true; })()`);
+        if (!found) throw new Error(`The login page has no ${f.label} (looked for ${f.find.map((x) => `"${x}"`).join(', ')}). Say which with "fill" in the "login" setting.`);
+        await s('Input.insertText', { text: f.value });
+        await evaluate(`(() => { const el = document.activeElement; if (el) el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+      }
+      // A mark on this page: when it is gone, the browser has loaded a new page since.
+      await evaluate('window.__proofPrLogin = true');
+      const clicked = await evaluate(`(() => { const want = ${JSON.stringify(click ?? null)};
+        const pw = document.querySelector('input[type=password]'); const form = (pw ?? document.activeElement)?.form;
+        const button = want ? document.querySelector(want) : form?.querySelector('button[type=submit], input[type=submit], button:not([type])');
+        if (button) { button.click(); return true; }
+        if (want) return false;
+        if (form) { form.requestSubmit ? form.requestSubmit() : form.submit(); return true; }
+        return false; })()`);
+      if (!clicked) throw new Error(click ? `The login page has no "${click}" to click.` : 'The login page has no button to log in with. Say which with "click" in the "login" setting.');
+      // Wait until the app moved on: the login form is gone, or the browser is on another page (which may have a
+      // password field of its own, like a settings page).
+      // A new page that shows the same login form again means the app said no; give it a moment to move on first.
+      const deadline = Date.now() + timeoutMs;
+      let refused = 0;
+      for (;;) {
+        await sleep(300);
+        let now = null;
+        try {
+          now = await evaluate(`({ ...${PAGE_FACTS}, fresh: !window.__proofPrLogin })`);
+        } catch {}
+        if (now?.ready && (!now.loginForm || now.path !== loginPath)) return { path: now.path };
+        refused = now?.ready && now.fresh ? refused + 1 : 0;
+        if (refused >= 6 || Date.now() > deadline) {
+          throw new Error('After logging in, the page still shows the login form. Check the user and password, and that this user exists in the app that proof-pr starts.');
+        }
+      }
+    } finally {
+      await cdp.send('Target.closeTarget', { targetId }, undefined, 10000).catch(() => {});
+    }
+  }
+
   return {
     /**
-     * Take one picture. Returns { png, status, missing }. When the browser does not answer, the picture is tried once
-     * more in a new tab; when the browser is gone, it fails with the reason.
+     * Take one picture. Returns { png, status, missing, path, loginForm }: path is where the page ended up, and
+     * loginForm says whether it shows a password field. When the browser is gone, it fails with the reason.
      */
-    async shoot(url, options) {
-      try {
-        return await shootOnce(url, options);
-      } catch (e) {
-        if (cdp.closed || !e.message.startsWith(NO_ANSWER)) throw e;
-        return shootOnce(url, options);
-      }
+    shoot: (url, options) => shoot(url, options),
+
+    /**
+     * A browser session of its own: cookies and stored data are kept between its pictures, and never shared with
+     * another session. Used for one copy of an app, so the old and the new app never see each other's login.
+     */
+    async session() {
+      const { browserContextId } = await cdp.send('Target.createBrowserContext', { disposeOnDetach: true });
+      return {
+        shoot: (url, options) => shoot(url, options, browserContextId),
+        login: (spec) => login(browserContextId, spec),
+        close: () => cdp.send('Target.disposeBrowserContext', { browserContextId }, undefined, 10000).catch(() => {}),
+      };
     },
 
     async close() {

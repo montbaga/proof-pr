@@ -80,7 +80,7 @@ export function blank(src, lang) {
 }
 
 /** Index just after the bracket that closes the one at "open", or -1. */
-function closing(b, open) {
+export function closing(b, open) {
   const pairs = { '(': ')', '[': ']', '{': '}' };
   const stack = [];
   for (let i = open; i < b.length; i++) {
@@ -375,6 +375,30 @@ function read(root, sha, path) {
   const r = git(root, ['show', `${sha}:${path}`], { allowFail: true });
   if (r.code !== 0 || r.out.length > 500000 || r.out.includes('\0')) return null;
   return r.out.replace(/\r\n/g, '\n');
+}
+
+/** What makes a whole new test file prove less than it seems: [{ line, why }]. Empty when nothing was found. */
+export function weakInFile(path, src) {
+  const lang = language(path);
+  if (!lang) return [];
+  src = src.replace(/\r\n/g, '\n');
+  const b = blank(src, lang);
+  const lines = b.split('\n');
+  const srcLines = src.split('\n');
+  const out = [];
+  lines.forEach((l, i) => {
+    const rule = (LINE_RULES[lang] ?? []).find(([re]) => re.test(l));
+    const why = rule?.[1] ?? alwaysPasses(srcLines[i], l, lang);
+    if (why) out.push({ line: i + 1, why });
+  });
+  const check = CHECK[lang];
+  if (check) {
+    const helpers = checkingHelpers(b, lang, check);
+    const tests = findTests(src, b, lang, lines.map((_, i) => i + 1));
+    if (!tests.length) out.push({ line: 1, why: 'no test found in the file' });
+    for (const t of tests) if (!check.test(t.text) && !helpers?.test(t.text)) out.push({ line: t.line, why: NO_CHECKS });
+  }
+  return out;
 }
 
 /** Tests in this change that may prove less than they seem: [{ file: 'path:line', why }]. */

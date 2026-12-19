@@ -2,6 +2,7 @@ import { matchGlob } from './glob.mjs';
 import { loadConfig } from './config.mjs';
 import { isTestFile } from './git.mjs';
 import { findWeakTests } from './weak-tests.mjs';
+import { findReach } from './reach.mjs';
 
 // Risk comes from rules, not from the AI's opinion. A repo can add its own rules in .proof-pr.json.
 export const DEFAULT_RULES = {
@@ -52,7 +53,7 @@ export function loadRules(root) {
 
 export const isIgnored = (rules, path) => rules.ignore.some((g) => matchGlob(path, g));
 
-/** With the project folder, also the tests that may prove less than they seem. */
+/** With the project folder, also the tests that may prove less than they seem, and other code using what changed. */
 export function findRisks(ch, rules, root) {
   const oneWay = [];
   const wide = [];
@@ -89,7 +90,8 @@ export function findRisks(ch, rules, root) {
   }
 
   const tests = root ? findWeakTests(root, ch, (path) => isIgnored(rules, path)) : [];
-  return { oneWay, wide, tests, source: rules.source };
+  const reach = root ? findReach(root, ch, (path) => isIgnored(rules, path)) : [];
+  return { oneWay, wide, tests, reach, source: rules.source };
 }
 
 export function riskBlock(risk) {
@@ -102,6 +104,7 @@ export function riskBlock(risk) {
   if (risk.oneWay.length) lines.push('**Hard to undo** (found by rules, not by AI):', '', ...list(risk.oneWay));
   else lines.push('**Hard to undo:** the rules found nothing. (The rules only know common patterns, so still read the change.)');
   if (risk.wide.length) lines.push('', '**Could affect a lot:**', '', ...list(risk.wide));
+  if (risk.reach?.length) lines.push('', '**Other code that uses what changed** (found by rules):', '', ...list(risk.reach));
   if (risk.tests?.length) lines.push('', '**Tests that may prove less than they seem** (found by rules):', '', ...list(risk.tests));
   lines.push('', '<!-- /proof-pr:risk -->');
   return lines.join('\n');

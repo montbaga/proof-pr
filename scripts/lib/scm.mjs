@@ -5,6 +5,7 @@ import { parseGitLabRemote, getGitLabToken, makeGitLabApi, gitlabClient } from '
 import { parseAzureRemote, getAzureToken, makeAzureApi, azureClient } from './azure.mjs';
 import { inGiteaActions, parseGiteaRemote, getGiteaToken, makeGiteaApi, giteaClient } from './gitea.mjs';
 import { parseBitbucketRemote, getBitbucketAuth, makeBitbucketApi, bitbucketClient } from './bitbucket.mjs';
+import { postedKeys } from './line-notes.mjs';
 
 // Which platform the project lives on (GitHub, GitLab, Azure DevOps, Gitea or Forgejo, Bitbucket Cloud), and one
 // client shape for all of them.
@@ -33,6 +34,25 @@ function githubClient(api, { owner, repo }) {
     },    uploadPictures: (files) => uploadImages(api, { owner, repo, files }),
     async reply(number, body) {
       await api('POST', `${r}/issues/${number}/comments`, { body });
+    },
+    /** Notes on lines of the change, sent as one review. Notes posted before (found by their key) are not sent again. */
+    async lineNotes(number, { commit, notes }) {
+      const bodies = [];
+      for (let page = 1; ; page++) {
+        const list = await api('GET', `${r}/pulls/${number}/comments?per_page=100&page=${page}`);
+        bodies.push(...list.map((c) => c.body));
+        if (list.length < 100) break;
+      }
+      const have = postedKeys(bodies);
+      const fresh = notes.filter((n) => !have.has(n.key));
+      if (!fresh.length) return { posted: 0 };
+      await api('POST', `${r}/pulls/${number}/reviews`, {
+        commit_id: commit,
+        event: 'COMMENT',
+        body: `proof-pr marked ${fresh.length === 1 ? 'a line' : `${fresh.length} lines`} worth a second look (found by rules, not by AI). The full list is under Risk in the proof-pr comment.`,
+        comments: fresh.map((n) => ({ path: n.path, line: n.line, side: 'RIGHT', body: n.body })),
+      });
+      return { posted: fresh.length };
     },
   };
 }

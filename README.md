@@ -86,12 +86,13 @@ A change with no page to photograph gets proof too. With `"api"` in `.proof-pr.j
 | :--- | :--- |
 | **AI note** (optional) | What changed and why, the changed lines, what to watch out for, how hard it is to undo, and where to start reading. Written once, by your AI model. |
 | **Proof** | The verdict, then the test results on the old and the new code. |
-| **Screenshots** | The pages before and after, with every change boxed in red. |
+| **Proof by a test written by AI** (with an AI key) | Only when the pull request has no test of its own: a test your AI model wrote, run on the old and the new code. The test is shown, so you can read it and add it to the pull request. |
+| **Screenshots** | The pages before and after, with every change boxed in red. Pages behind a login too, with a test user ([how](#pages-behind-a-login)). |
 | **API answers** (optional) | What your API answered before and after, part by part. Parts that change on every ask, like times and IDs, are left out. |
 | **Download size** (optional) | How much a browser downloads before and after, and the files that grew or shrank the most. |
-| **Risk** | Changes that are hard to undo, and tests that may prove less than they seem. Found by rules, not by the AI. |
+| **Risk** | Changes that are hard to undo, other code that uses a function the change touched, and tests that may prove less than they seem. Found by rules, not by the AI. |
 
-The checks (Proof, Screenshots, API answers, Download size and Risk) update on every push. Without an AI key, the comment has only the checks. A note someone posts from their own computer stays its own comment, under their name. proof-pr never edits or deletes other comments.
+The checks update on every push. Without an AI key, the comment has only the checks. On GitHub, a risk finding about one line also shows on that line under **Files changed**, once. A note someone posts from their own computer stays its own comment, under their name. proof-pr never edits or deletes other comments.
 
 <details>
 <summary><b>What the verdicts mean</b></summary>
@@ -104,6 +105,14 @@ The checks (Proof, Screenshots, API answers, Download size and Risk) update on e
 | **STILL FAILS** | ❌ fails | ❌ fails | The change did not fix it. |
 
 **TOO SLOW** and **SETUP FAILED** mean the test was stopped, or the project could not be set up, so nothing was proven. If the old code failed only because a file or function was missing, the Proof part says it is weaker proof.
+
+A test written by AI gets its own verdicts, because the AI guessed what the change should do:
+
+| Verdict | Old code | New code | What it means |
+| :--- | :--- | :--- | :--- |
+| **CHANGED (test written by AI)** | ❌ fails | ✅ passes | The change makes the code do something new. Read the test: if it checks what you wanted, add it to the pull request. |
+| **NO DIFFERENCE** | ✅ passes | ✅ passes | The test shows nothing about this change. |
+| **AI TEST FAILS** | any | ❌ fails | The change breaks what the test checks, or the AI misread the change. Read the test. |
 
 </details>
 
@@ -230,7 +239,7 @@ proof-pr runs on GitHub, GitLab, Azure DevOps, Bitbucket, Gitea and Forgejo. Of 
 Where the others do better:
 
 - CodeRabbit, Copilot and PR-Agent read every line and point out bugs, security holes and style problems. proof-pr does not review code, so use one of them next to it.
-- CodeRabbit Verify writes its own test scenarios from the change. proof-pr runs the tests your project has and the ones the pull request brings, so with no linked test there is no proof, and the comment says so.
+- CodeRabbit Verify writes its own test scenarios from the change. proof-pr runs the tests your project has and the ones the pull request brings. With an AI key, a pull request with no test of its own gets one test written by your AI model, clearly marked as such.
 - Percy, Chromatic and Argos keep approved screenshots over time, cover several browsers and Storybook, and have a review screen. proof-pr compares one pull request with the code it goes into, in Chromium.
 
 <sub>Checked on each tool's own pages in December 2026. Prices and features change: if something here is out of date, please <a href="https://github.com/montbaga/proof-pr/issues/new">open an issue</a>.</sub>
@@ -389,12 +398,16 @@ On Windows, if a tool cannot start `npx`, use `"command": "cmd"` and put `"/c", 
 - **Fair pictures:** animations are turned off, the new page is photographed twice to ignore parts that change on every load (like live timings), and content that only moved down is not boxed.
 - **Rules beat opinions:** when the rules find something hard to undo, the note says so, whatever the AI wrote.
 - **Tests that only look like proof:** the rules read the tests the pull request adds or changes, and list any that are turned off (`skip`, `xfail`, `#[ignore]`), left on `only`, compare a value with itself, check nothing at all, or lost checks they had before. JavaScript, TypeScript, Python, Go, PHP and Rust, plus turned-off tests in Ruby, Java, Kotlin and C#. They show in the risk part of the comment.
+- **What else can break:** when the change edits or removes a function, the rules look for the other files that call it, and say whether any test uses it. A function that was removed but is still called comes first. JavaScript, TypeScript, Python, Go and PHP.
+- **On the line itself:** on GitHub, a finding about one line (a test left on `only`, a check that always passes, code that deletes data, a function other files use) also goes on that line under **Files changed**. Each one is posted once, not again on every push. `"lineNotes": false` turns it off.
+- **A test when there is none:** with an AI key, a pull request that changes code but has no test gets one. Your AI model writes it from the change, proof-pr checks it is a real test (no `skip`, no check that always passes), and runs it on the old and the new code. Later pushes run the same test again without asking the AI. `"aiTest": false` turns it off.
 
 <details>
 <summary><b>Safety: logins, keys, forks and secrets</b></summary>
 
-- **Your tests never see a login or an AI key.** Both are removed before any of your code runs.
-- **The AI never runs the pull request's code** and never gets the login to your code platform. It only reads results the checks already made.
+- **Your tests never see the login to your code platform or an AI key.** Both are removed before any of your code runs.
+- **The AI never runs the pull request's code** and never gets the login to your code platform. It only reads results the checks already made. A test written by AI runs in a later step that has no AI key, the same way the pull request's own tests run.
+- **The test user's password stays hidden.** It comes from a secret. Your app can read it (so its seed data can make the test user), and proof-pr replaces it with `[hidden]` in anything it shows.
 - **A key only goes to its own service.** proof-pr never tries it anywhere else.
 - **Forks get nothing.** Pull requests from forks never get an AI note, and on GitHub, Gitea and Forgejo a `/proof-pr` comment on a fork's pull request is refused.
 - **API questions stay local.** Only GET questions, only to your app started on the computer that runs the check, never to a real server. The answers are shown in the comment, so ask only for answers that are fine to show.
@@ -775,6 +788,32 @@ Push a branch and open a pull request into `main`. In 2 to 5 minutes one comment
 
 ## Reference & troubleshooting
 
+### Pages behind a login
+
+When a page shows a login form instead of the page itself, the Screenshots part says so (🔒). To photograph the real page, give proof-pr a test user. This works for apps proof-pr starts with their own server (Vite, Next.js, Laravel and the like).
+
+**1 · Make a test user** that exists in the app proof-pr starts, for example in your seed data. For Laravel, proof-pr runs `php artisan migrate --seed` when `"login"` is set. Never use a real person's account: on a public repository the screenshots are public.
+
+**2 · Add its password as a secret** named `PROOF_PR_LOGIN_PASSWORD` (on GitHub: **Settings → Secrets and variables → Actions**). Pipelines made by `setup-ci` pass it on by themselves. With the GitHub Action, add it under `with:`:
+```yaml
+      - uses: montbaga/proof-pr@v1
+        with:
+          ai-key: ${{ secrets.PROOF_PR_AI_KEY }}
+          login-password: ${{ secrets.PROOF_PR_LOGIN_PASSWORD }}
+```
+
+**3 · Add `"login"` to `.proof-pr.json`**
+```json
+{
+  "shots": "auto",
+  "login": { "page": "/login", "user": "test@example.com" }
+}
+```
+
+proof-pr opens the login page in each copy of the app, fills in the user and the password, sends the form, and takes the screenshots in that logged-in browser. The old and the new code each get their own browser session. If the login fails, the Screenshots part says so, and the password never shows.
+
+A form with other fields: `"login": { "page": "/signin", "fill": { "#email": "test@example.com", "#pass": "$PROOF_PR_LOGIN_PASSWORD" }, "click": "#sign-in" }`. A value written as `$NAME` is read from that secret.
+
 <details>
 <summary><b>All commands</b></summary>
 
@@ -786,6 +825,7 @@ Push a branch and open a pull request into `main`. In 2 to 5 minutes one comment
 | `proof-pr shots --page <page>` | Before and after screenshots, with the change boxed in red |
 | `proof-pr api --ask /api/health` | Asks the old and the new app the same questions (GET only) and shows what changed |
 | `proof-pr size` | Builds the old and the new code and compares what a browser downloads |
+| `proof-pr ai-test` | For a change with no test: your AI model writes one, and proof-pr runs it on the old and the new code |
 | `proof-pr note` | Writes the whole note with your AI model |
 | `proof-pr models` | Lists the models your key can use |
 | `proof-pr check [note.md]` | Checks a note: real names, no secrets, blocks not edited |
@@ -823,6 +863,9 @@ Everything is optional. `setup-ci` writes a good start.
 | `api` | `["/api/health", "/api/price?id=1"]` | Questions for the API answers part, GET only. For an app proof-pr cannot start by itself, or parts to leave out: `{ "ask": [...], "serve": "npm start", "port": 3000, "ignore": ["updatedAt"] }`. |
 | `size` | `"auto"` | Compares the download size. `"auto"` finds the build command and output folder (Vite, Next.js, Nuxt, Astro, Remix, Create React App, Parcel, Laravel). Or `{ "build": "npm run build", "out": "dist" }`. |
 | `ai` | `{ "quality": "best" }` | `service`, `model`, `url`, `quality` (`fast` or `best`), `auto` (`once`, `every-push`, `off`). |
+| `aiTest` | `false` | Turns off the test written by AI for pull requests with no test of their own. On by default when there is an AI key. |
+| `login` | `{ "page": "/login", "user": "test@example.com" }` | A test user for pages behind a login ([how](#pages-behind-a-login)). |
+| `lineNotes` | `false` | Turns off risk findings on their lines (GitHub). On by default. |
 | `oneWay` | `[{ "path": "billing/**", "why": "moves real money" }]` | Your own hard-to-undo rules, on top of the built-in ones. |
 | `wide` | `[{ "path": "shared/**", "why": "used by every app" }]` | Files whose changes reach many places. |
 | `ignore` | `["docs/**"]` | Files the risk rules skip. |
@@ -894,7 +937,7 @@ The token stays in memory and goes only to that platform. If the project is publ
 
 <br><br>
 
-**proof-pr `v1.4.0`** · Built by [**Monty Bagati**](https://www.linkedin.com/in/monty-bagati-90454626/)  
+**proof-pr `v1.5.0`** · Built by [**Monty Bagati**](https://www.linkedin.com/in/monty-bagati-90454626/)  
 <sub>Apache License 2.0 · Copyright 2026 Monty Bagati</sub>
 
 </div>

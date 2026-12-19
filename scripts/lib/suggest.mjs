@@ -261,7 +261,7 @@ export function laravelPages(root, ch) {
  * How each copy of a Laravel app gets ready to show its pages: the project's setup (Composer, .env, key), its styles
  * and scripts built when it has a build script, and its database tables.
  */
-function laravelSetup(root, link, setup, committed) {
+function laravelSetup(root, link, setup, committed, seed = false) {
   const php = phpProject(root);
   let scripts = {};
   try {
@@ -271,7 +271,8 @@ function laravelSetup(root, link, setup, committed) {
   const build = node && !node.pnp && scripts.build ? `${node.copy} && npm run build` : null;
   return {
     link: build ? [].concat(link).filter((l) => l !== 'node_modules') : [].concat(link),
-    setup: [setup ?? phpSetup(php), build, 'php artisan migrate --force --no-interaction'].filter(Boolean).join(' && '),
+    // With a login, the database also gets its seed data, where a Laravel app keeps its test user.
+    setup: [setup ?? phpSetup(php), build, `php artisan migrate --force --no-interaction${seed ? ' --seed' : ''}`].filter(Boolean).join(' && '),
   };
 }
 
@@ -299,9 +300,9 @@ function ownPackages(root, ch, link, setup) {
  * - "auto": the pages this change can make look different (see suggestPages). Nothing when no page can, so a
  *   site with thousands of pages is still quick.
  * An app with its own server (Vite, Next.js, ...) is started in each copy of the code, unless servers is false.
- * link and setup are the project's settings.
+ * link and setup are the project's settings; seed: the project logs in first (a Laravel app gets its seed data).
  */
-export function shotPlan(setting, root, ch, { link = [], setup, servers = true } = {}) {
+export function shotPlan(setting, root, ch, { link = [], setup, servers = true, seed = false } = {}) {
   // An app's own server installs its own packages in each copy, unless the entry says how itself.
   const withPackages = (shot) => {
     if (!shot.serve || shot.link !== undefined || shot.setup !== undefined) return shot;
@@ -315,7 +316,7 @@ export function shotPlan(setting, root, ch, { link = [], setup, servers = true }
     const all = laravelPages(root, ch);
     if (!all) return { list: [], noPage: true };
     const pages = all.slice(0, MAX_AUTO_PAGES);
-    const shot = { serve: laravel.command, port: laravel.port, page: pages, phone: pages.length <= PHONE_UP_TO, ...laravelSetup(root, link, setup, committedFiles(root, ch)) };
+    const shot = { serve: laravel.command, port: laravel.port, page: pages, phone: pages.length <= PHONE_UP_TO, ...laravelSetup(root, link, setup, committedFiles(root, ch), seed) };
     return { list: [shot], more: all.length - pages.length };
   }
   const s = suggestPages(root, ch);

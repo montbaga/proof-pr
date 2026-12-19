@@ -11,7 +11,7 @@ import {
   realpathSync,
 } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { git, gitOk } from './git.mjs';
 import { redact } from './secrets.mjs';
@@ -61,9 +61,10 @@ function removeLinks(links) {
  * Two temporary copies of the project: "before" (the old code) and "after" (this PR).
  * - bring: files copied from the PR into the old code
  * - link: folders from the user's project linked into both (like node_modules)
+ * - extra: files that are in neither version, written into both: [{ path, text }] (a test written by AI)
  * Always call close() in a finally block.
  */
-export function openWorktrees(root, ch, { bring = [], remove = [], link = [] } = {}) {
+export function openWorktrees(root, ch, { bring = [], remove = [], link = [], extra = [] } = {}) {
   const tmp = mkdtempSync(join(tmpdir(), 'proof-pr-'));
   const sides = {
     before: { dir: join(tmp, 'before'), sha: ch.baseSha, label: '<old code>' },
@@ -102,6 +103,14 @@ export function openWorktrees(root, ch, { bring = [], remove = [], link = [] } =
       const dest = join(sides.before.dir, p);
       mkdirSync(dirname(dest), { recursive: true });
       writeFileSync(dest, git(root, ['show', `${ch.headSha}:${p}`], { raw: true }));
+    }
+    for (const f of extra) {
+      for (const s of Object.values(sides)) {
+        const dest = resolve(s.dir, f.path);
+        if (!dest.startsWith(resolve(s.dir) + sep) || existsSync(dest)) throw new Error(`Cannot add ${f.path}: it must be a new file inside the project.`);
+        mkdirSync(dirname(dest), { recursive: true });
+        writeFileSync(dest, f.text);
+      }
     }
     for (const l of link) {
       const src = resolve(root, l);

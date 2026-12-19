@@ -8,12 +8,12 @@
     "source": "github"
   },
   "websiteUrl": "https://github.com/montbaga/proof-pr#readme",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@montbaga/proof-pr",
-      "version": "1.4.0",
+      "version": "1.5.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"

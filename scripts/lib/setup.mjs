@@ -105,6 +105,7 @@ ${install ? `      - name: Install packages\n        run: ${install}\n` : ''}   
         env:
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
           PROOF_PR_AI_KEY_SET: \${{ secrets.PROOF_PR_AI_KEY != '' }}
+          PROOF_PR_LOGIN_PASSWORD: \${{ secrets.PROOF_PR_LOGIN_PASSWORD }}
       - name: Write the note with your AI model (no GitHub login, runs none of the pull request's code)
         if: needs.gate.outputs.note != 'skip'
         run: node ${TOOL} note --reuse-only --base "$BASE" \${{ needs.gate.outputs.note == 'auto' && '--auto' || '' }}
@@ -261,6 +262,7 @@ ${install}      - name: Refresh the checks comment (and decide whether this run 
         env:
           PROOF_PR_GITEA_TOKEN: \${{ secrets.GITEA_TOKEN }}
           PROOF_PR_AI_KEY_SET: \${{ secrets.PROOF_PR_AI_KEY != '' }}
+          PROOF_PR_LOGIN_PASSWORD: \${{ secrets.PROOF_PR_LOGIN_PASSWORD }}
       - name: Write the note with your AI model (no Gitea login, runs none of the pull request's code)
         if: needs.gate.outputs.note != 'skip'
         run: node ${TOOL} note --reuse-only --base "$BASE" \${{ needs.gate.outputs.note == 'auto' && '--auto' || '' }}
@@ -378,6 +380,7 @@ ${install ? `  - script: ${install}\n    displayName: Install packages\n` : ''} 
     env:
       SYSTEM_ACCESSTOKEN: $(System.AccessToken)
       PROOF_PR_AI_KEY_SET: $(PROOF_PR_AI_KEY_SET)
+      PROOF_PR_LOGIN_PASSWORD: $(PROOF_PR_LOGIN_PASSWORD)
   - script: |
       if [ "$PROOF_PR_AI_KEY_SET" != true ]; then echo "The AI note is off: add a secret variable PROOF_PR_AI_KEY to ${where}."; exit 0; fi
       node ${TOOL} note --reuse-only${note === 'auto' ? ' --auto' : ''}

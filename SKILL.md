@@ -34,6 +34,8 @@ Which model: users never need to know model names. With no setting, proof-pr use
    - "Big change": suggest splitting the PR, but carry on if the user wants.
    - "Possible secret" or "Text that talks to AI agents": tell the user before anything else.
    - "Tests that may prove less than they seem" in the risk block: tell the user what each one means in plain words (a test turned off, a check that always passes, a test with no checks, or a test that lost checks), and offer to fix it before the proof.
+   - "Other code that uses what changed" in the risk block: read those callers. If one may break (a removed function still called, a changed call that callers were not updated for), tell the user before the proof.
+   - "This change has no test of its own": offer to write a test that fails on the old code and passes on the new code. Add it to the PR only if the user agrees, then prove with it.
    - A repo PR template: put the note's sections under that template's headings instead of using our template's headings.
    - "Suggested proof" and "This PR changes how pages look": use these in steps 3 and 4.
 

@@ -2,7 +2,8 @@ import { readFileSync, appendFileSync, existsSync } from 'node:fs';
 import { repoRoot, git, short, changeSet, resolveBase, currentBranch } from './git.mjs';
 import { loadConfig, CONFIG_FILE } from './config.mjs';
 import { gatherInfo } from './info.mjs';
-import { prove } from './prove.mjs';
+import { prove, readAiTestData } from './prove.mjs';
+import { aiTestPlan, runAiTest, aiTestSection, AI_TEST_WAITING, putAiTestSection, isWaiting, readAiTest } from './ai-test.mjs';
 import { shots, SHOT_LINK } from './shots.mjs';
 import { extractNames, verifyNames, checkNote } from './check.mjs';
 import { removeBlocks } from './blocks.mjs';
@@ -15,6 +16,7 @@ import { shotPlan, apiPlan, sizePlan } from './suggest.mjs';
 import { api as compareApi } from './api.mjs';
 import { actionDefaults } from './setup.mjs';
 import { size as compareSize } from './size.mjs';
+import { lineNotesFor } from './line-notes.mjs';
 
 // One comment per pull request, kept up to date by the pipeline:
 //
@@ -41,7 +43,7 @@ const exactly = (sha) => `The AI note was written for this exact commit (${short
  */
 export function explanationOf(note) {
   const text = removeBlocks(String(note).replace(/\r\n/g, '\n'))
-    .replace(/^## (Proof|Screenshots|API answers|Download size)\n[\s\S]*?(?=^## |^<sub>|(?![\s\S]))/gm, '')
+    .replace(/^## (Proof|Proof by a test written by AI|Screenshots|API answers|Download size)\n[\s\S]*?(?=^## |^<sub>|(?![\s\S]))/gm, '')
     .replace(/<!-- proof-pr(:commit [0-9a-f]+)? -->\n?/g, '');
   let fence = null;
   const lines = text.split('\n').map((l) => {
@@ -100,11 +102,15 @@ const ownComment = (comments, me) => comments.filter((c) => c.body?.startsWith(A
  * the AI note already in the comment. Decides whether this run's AI step writes a note (plan.mjs).
  * note: "auto" (by the "ai": { "auto" } setting), "request" (a team member asked) or "skip".
  */
+// The GitHub Action needs no settings file: without one, it uses what setup-ci would have written.
+function pipelineConfig(root, env) {
+  const loaded = loadConfig(root);
+  return env.PROOF_PR_ACTION === 'true' && !loaded.found ? { ...actionDefaults(root), ...loaded } : loaded;
+}
+
 export async function refresh({ cwd, pr, base, api, env = process.env, post = true, note: noteWanted = 'auto' } = {}) {
   const root = repoRoot(cwd);
-  const loaded = loadConfig(root);
-  // The GitHub Action needs no settings file: without one, it uses what setup-ci would have written.
-  const cfg = env.PROOF_PR_ACTION === 'true' && !loaded.found ? { ...actionDefaults(root), ...loaded } : loaded;
+  const cfg = pipelineConfig(root, env);
   let event = null;
   if (env.GITHUB_EVENT_PATH) {
     try {
@@ -131,7 +137,7 @@ export async function refresh({ cwd, pr, base, api, env = process.env, post = tr
     const hint = info.tests?.whole ? ` for example \`"test": "${info.tests.whole}"\`` : '';
     sections.push(['Proof', `No test command is set. Add "test" to \`${CONFIG_FILE}\`${hint}.`]);
   }
-  const shotsPlan = shotPlan(cfg.shots ?? [], root, ch, { link: cfg.link, setup: cfg.setup });
+  const shotsPlan = shotPlan(cfg.shots ?? [], root, ch, { link: cfg.link, setup: cfg.setup, seed: Boolean(cfg.login) });
   for (const s of shotsPlan.list) {
     try {
       const r = await shots(root, { ...s, base: baseRef, setup: s.setup ?? cfg.setup, link: s.link ?? cfg.link ?? [] });
@@ -158,15 +164,6 @@ export async function refresh({ cwd, pr, base, api, env = process.env, post = tr
   }
   sections.push(['Risk', info.riskBlock]);
 
-  const checks = [
-    CHECKS_HEADING,
-    '',
-    `Checked automatically for commit \`${short(ch.headSha)}\`. This part updates itself on every push.`,
-    ...sections.flatMap(([t, b]) => ['', `### ${t}`, '', b]),
-  ].join('\n');
-  const compose = (status, explanation) =>
-    ['## AI note', '', STATUS_START, status, STATUS_END, ...(explanation ? ['', explanationBlock(explanation)] : []), '', '---', '', checks].join('\n');
-
   const where = detect(root, env);
   const fromFork = Boolean(ci.fork || (event?.pull_request && event.pull_request.head?.repo?.full_name !== event.repository?.full_name));
   const result = { status: 'done', verdict, body: null, url: null, reason: null };
@@ -185,13 +182,16 @@ export async function refresh({ cwd, pr, base, api, env = process.env, post = tr
   let status = 'Not checked (no PR found, or no login to read its comments).';
   let explanation = null;
   let me = null;
+  let aiTestData = null;
   if (client) {
     try {
       const change = await client.findChange({ number: prNumber });
       me = await client.me();
       const comments = await client.comments(prNumber);
-      const m = EXPLAIN_RE.exec(ownComment(comments, me)?.body ?? '');
+      const ownBody = ownComment(comments, me)?.body ?? '';
+      const m = EXPLAIN_RE.exec(ownBody);
       explanation = m ? { stamp: m[1], text: m[2] } : null;
+      aiTestData = readAiTestData(ownBody);
       // A note someone posted from their own computer is its own comment; it counts too.
       const separate = comments.filter((c) => c.body?.startsWith(MARKER)).at(-1);
       const existing = explanation ?? (separate ? { text: separate.body, stamp: STAMP_RE.exec(separate.body)?.[1] } : null);
@@ -204,6 +204,30 @@ export async function refresh({ cwd, pr, base, api, env = process.env, post = tr
   savePlan(root, { ...plan, commit: ch.headSha });
   result.plan = plan;
   if (facts.readable) status = noteStatus({ root, ch, existing: facts.existing, plan, keySet, mode, draft: facts.draft, ask, kind: where?.kind });
+
+  // A pull request with no test of its own: the test the AI wrote earlier runs again on this push. When the AI is
+  // writing the first one in this run, the section says so; the posting step puts the result in.
+  const testPlan = aiTestPlan(root, ch, cfg);
+  let aiTest = null;
+  if (testPlan.runner && aiTestData) {
+    try {
+      aiTest = runAiTest(root, ch, testPlan, aiTestData, { base: baseRef, cfg }).block;
+    } catch (e) {
+      aiTest = `Could not run the test written by AI: ${e.message}`;
+    }
+  } else if (testPlan.runner && plan.write && keySet === true) {
+    aiTest = AI_TEST_WAITING;
+  }
+  if (aiTest) sections.splice(sections.findIndex(([t]) => t === 'Proof') + 1, 0, [null, aiTestSection(aiTest)]);
+
+  const checks = [
+    CHECKS_HEADING,
+    '',
+    `Checked automatically for commit \`${short(ch.headSha)}\`. This part updates itself on every push.`,
+    ...sections.flatMap(([t, b]) => (t ? ['', `### ${t}`, '', b] : ['', b])),
+  ].join('\n');
+  const compose = (status, explanation) =>
+    ['## AI note', '', STATUS_START, status, STATUS_END, ...(explanation ? ['', explanationBlock(explanation)] : []), '', '---', '', checks].join('\n');
   let body = compose(status, explanation);
   if (body.length > MAX_COMMENT && explanation) {
     body = compose(`${status} (The AI note is too long to show together with the checks this time.)`, null);
@@ -230,6 +254,15 @@ export async function refresh({ cwd, pr, base, api, env = process.env, post = tr
   try {
     const r = await upsert(client, prNumber, body, { marker: AUTO_MARKER, me: me ?? (await client.me()), commit: ch.headSha });
     summary(body);
+    // Findings on single lines also go on those lines (GitHub), each one once. This never stops the run.
+    const notes = client.lineNotes && cfg.lineNotes !== false ? lineNotesFor(ch, info.risk) : [];
+    if (notes.length) {
+      try {
+        result.lineNotes = (await client.lineNotes(prNumber, { commit: ch.headSha, notes })).posted;
+      } catch (e) {
+        result.lineNotesFailed = e.message;
+      }
+    }
     return { ...result, body, status: r.action, url: r.url };
   } catch (e) {
     summary(body);
@@ -281,6 +314,49 @@ export async function postNoteIntoChecks({ cwd, file, pr, base, api, env = proce
   // Separate notes are never deleted: a pipeline may post with a person's own login (GitLab), and then a note
   // that person posted from their computer would look like proof-pr's own.
   return { status: 'merged', check, pr: number, url: r.url, label: where.label, sign: where.sign };
+}
+
+/**
+ * For a pipeline, after the AI step: run the test the AI wrote in this run, on the old and the new code, and put the
+ * result into the one proof-pr comment. With no test from this run, a section that still says "being written" says
+ * why there is none. Runs the pull request's code, so it must never run with the AI key.
+ */
+export async function aiTestIntoChecks({ cwd, pr, base, api, env = process.env } = {}) {
+  const root = repoRoot(cwd);
+  const ci = ciDefaults(env);
+  const head = git(root, ['rev-parse', 'HEAD']).trim();
+  const saved = readAiTest(root);
+  const fresh = saved?.commit === head ? saved : null;
+  const number = Number(pr ?? ci.pr) || null;
+  const { client } = connect(root, { env, api });
+  if (!client || !number) return { status: 'none' };
+  const me = await client.me();
+  const own = ownComment(await client.comments(number), me);
+  if (!own || (!fresh && !isWaiting(own.body))) return { status: 'none' };
+
+  let content;
+  let verdict = null;
+  if (!fresh) content = 'The AI did not write a test this time.';
+  else if (fresh.none) content = `The AI did not write a test: ${fresh.reason.replace(/\.$/, '')}.`;
+  else {
+    const cfg = pipelineConfig(root, env);
+    const ch = changeSet(root, resolveBase(root, base ?? ci.base));
+    const plan = aiTestPlan(root, ch, cfg);
+    try {
+      if (!plan.runner) throw new Error(plan.why);
+      const r = runAiTest(root, ch, plan, fresh, { base: base ?? ci.base, cfg });
+      content = r.block;
+      verdict = r.verdict;
+    } catch (e) {
+      content = `Could not run the test written by AI: ${e.message}`;
+    }
+  }
+  const body = putAiTestSection(own.body, content);
+  if (body === own.body) return { status: 'none' };
+  if (body.length > MAX_COMMENT) return { status: 'too-long' };
+  if (findSecrets(body).some((s) => s.level === 'error')) return { status: 'blocked' };
+  await client.updateComment(number, own.id, body);
+  return { status: 'updated', verdict };
 }
 
 /**

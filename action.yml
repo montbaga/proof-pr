@@ -14,6 +14,10 @@ inputs:
     description: The login that reads the code and posts the comment. The workflow's own token is enough.
     required: false
     default: ${{ github.token }}
+  login-password:
+    description: Password of a test user, for screenshots of pages behind a login (see "login" in the README). Never a real person's password.
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -79,6 +83,7 @@ runs:
         GH_TOKEN: ${{ inputs.github-token }}
         PROOF_PR_AI_KEY_SET: ${{ inputs.ai-key != '' }}
         PROOF_PR_ACTION: 'true'
+        PROOF_PR_LOGIN_PASSWORD: ${{ inputs.login-password }}
       run: node "$GITHUB_ACTION_PATH/scripts/proof-pr.mjs" refresh --pr "$PR" --base "$BASE" --note "$NOTE"
 
     - name: Write the note with your AI model (no GitHub login, runs none of the pull request's code)

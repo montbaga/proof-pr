@@ -17,6 +17,7 @@ import { loadRules, findRisks, riskBlock } from './rules.mjs';
 import { findSecrets } from './secrets.mjs';
 import { loadConfig, CONFIG_FILE } from './config.mjs';
 import { suggestTests, suggestPages, apiPlan, buildTool } from './suggest.mjs';
+import { aiTestPlan } from './ai-test.mjs';
 
 // Files that hold an app's API: routes, controllers, handlers, a server's main file.
 const API_FILE =
@@ -94,6 +95,7 @@ export function gatherInfo(cwd, { base } = {}) {
   const tests = ch.baseSha === ch.headSha ? null : suggestTests(root, ch);
   const pages = ch.baseSha === ch.headSha ? null : suggestPages(root, ch);
   const backend = backendHints(root, ch, config);
+  const aiTest = ch.baseSha === ch.headSha ? null : aiTestPlan(root, ch, config);
 
   return {
     root,
@@ -114,6 +116,7 @@ export function gatherInfo(cwd, { base } = {}) {
     api: backend.api,
     size: backend.size,
     configTest: config.test ?? null,
+    aiTest: Boolean(aiTest?.runner),
     notePath: join(noteDir, 'note.md'),
     diffCommand: `git diff ${short(ch.baseSha)} ${short(ch.headSha)}`,
   };
@@ -154,6 +157,7 @@ export function formatInfo(i) {
   } else if (i.tests) {
     L.push('  No tests found in this project. Say so honestly in the note, or write a test first.');
   }
+  if (i.aiTest) L.push('  This change has no test of its own. ai-test   (your AI model writes one; proof-pr runs it on the old and the new code)');
   if (i.pages) {
     L.push('', `This PR changes how pages look (${i.pages.changed.slice(0, 5).join(', ')}${i.pages.changed.length > 5 ? ', ...' : ''}).`);
     if (i.pages.serve) {
