@@ -68,6 +68,18 @@
 </tr>
 </table>
 
+### Backend changes too
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/montbaga/proof-pr/main/docs/images/backend-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/montbaga/proof-pr/main/docs/images/backend-light.png">
+  <img src="https://raw.githubusercontent.com/montbaga/proof-pr/main/docs/images/backend-dark.png" alt="A real proof-pr comment: API answers, 2 of 3 changed, with the changed words and a version going from 1 to 2; Download size, grew by 1.5 KB, with the file that grew" width="100%">
+</picture>
+
+<br>
+
+A change with no page to photograph gets proof too. With `"api"` in `.proof-pr.json`, proof-pr starts the old and the new app, asks both the same questions, and shows which answers changed. With `"size": "auto"`, it builds both and shows what a browser downloads before and after. Both are off until you turn them on ([Settings](#reference--troubleshooting)).
+
 ### How to read the comment
 
 | Part | What it tells you |
@@ -249,7 +261,7 @@ You need **Node 18+** and **git**. Screenshots also need **Node 22+** and **Chro
 <td width="25%" valign="top">
   <strong>4 · Your team's pipeline</strong><br><br>
   <code>proof-pr setup-ci</code><br><br>
-  Run it once in your project. See <a href="#for-your-team">For your team</a>.
+  Run it once in your project. See <a href="#for-your-team">For your team</a>. On GitHub, <a href="#the-github-action">the GitHub Action</a> is one file instead.
 </td>
 </tr>
 </table>
