@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import { git, isTestFile } from './git.mjs';
 import { blank, closing } from './weak-tests.mjs';
 
@@ -130,6 +131,22 @@ function placesNaming(root, sha, name, globs) {
 }
 
 const definesIt = (lang, name, text) => DEFS[lang].some((re) => new RegExp(re.source, 'm').exec(text)?.[1] === name);
+
+const IMPORT_RE = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"](\.{1,2}\/[^'"]+)['"]/g;
+const noExt = (p) => p.replace(/\.[^./]+$/, '');
+
+/** Does this JavaScript file import the target file by a relative path? Unknown counts as yes. */
+function importsFile(root, sha, from, target) {
+  const src = read(root, sha, from);
+  if (src === null) return true;
+  const dir = posix.dirname(from);
+  const indexDir = /(?:^|\/)index\.[^/]+$/.test(target) ? posix.dirname(target) : null;
+  for (const m of src.matchAll(IMPORT_RE)) {
+    const p = posix.normalize(posix.join(dir, m[1])).replace(/\/$/, '');
+    if (p === target || noExt(p) === noExt(target) || p === indexDir) return true;
+  }
+  return false;
+}
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /**
@@ -177,9 +194,19 @@ export function findReach(root, ch, skip = () => false) {
   for (const c of candidates.slice(0, MAX_NAMES)) {
     const places = placesNaming(root, ch.headSha, c.name, c.family.globs).filter((p) => !NOT_CODE.test(p.path));
     if (c.removed && places.some((p) => definesIt(c.family.lang, c.name, p.text))) continue;
+    // Other files define a function with the same name too (a copy of the code, or another module), so naming it
+    // does not mean using this one. In JavaScript, only files that import the changed file count.
+    const sameName = places.some((p) => p.path !== c.path && definesIt(c.family.lang, c.name, p.text));
+    const usesThisOne = new Map();
+    const counts = (path) => {
+      if (!sameName || c.family.lang !== 'js') return true;
+      if (!usesThisOne.has(path)) usesThisOne.set(path, importsFile(root, ch.headSha, path, c.path));
+      return usesThisOne.get(path);
+    };
     const users = new Map();
     let tested = false;
     for (const p of places) {
+      if (p.path !== c.path && !counts(p.path)) continue;
       if (isTestFile(p.path)) {
         tested = true;
         continue;

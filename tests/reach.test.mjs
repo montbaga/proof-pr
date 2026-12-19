@@ -90,6 +90,17 @@ test('a function moved to another file, a function only its own file uses, and c
   assert.deepEqual(own.found, []);
 });
 
+test('copies of the code with the same function: only files that import the changed copy count', () => {
+  const copy = (dir) => ({
+    [`${dir}/price.js`]: shop['src/price.js'],
+    [`${dir}/cart.js`]: shop['src/cart.js'],
+  });
+  const before = { ...copy('site'), ...copy('extension'), ...copy('practice'), 'site/pay.mjs': "import { applyDiscount } from './price';\nexport const pay = (t) => applyDiscount(t, 5);\n" };
+  const { found } = change(before, { 'site/price.js': shop['src/price.js'].replace('return total -', 'return 0 + total -') });
+  const discount = found.find((f) => f.name === 'applyDiscount');
+  assert.match(discount.why, /^`applyDiscount` changed, and 2 other files use it \(site\/cart\.js:\d+, site\/pay\.mjs:\d+\)\./);
+});
+
 test('a deleted file: the functions in it that other files still use', () => {
   const { found } = change(shop, { 'src/price.js': null });
   assert.deepEqual(found.map((f) => f.name).sort(), ['applyDiscount', 'roundCents']);

@@ -10,7 +10,7 @@ const HELPER = /(^|\/)(helpers?|fixtures?|utils?|setup|conftest|support|mocks?|_
 const SOURCE = /\.([cm]?[jt]sx?|py|go|rb|rs|java|kt|cs|php|vue|svelte|swift)$/i;
 // Names too common to say anything about which test uses a file.
 const GENERIC = new Set(
-  'index main app utils util helpers helper types config constants styles style init mod lib common shared test tests src'.split(' '),
+  'index main app server utils util helpers helper types config constants styles style init mod lib common shared test tests src'.split(' '),
 );
 const WEIGHT = { changed: 3, uses: 2, named: 1 };
 
