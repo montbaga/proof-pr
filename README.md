@@ -24,6 +24,7 @@
 <a href="https://github.com/montbaga/proof-pr/blob/main/LICENSE.md"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache%202.0-3dd98f?labelColor=0f181c"></a>
 <img alt="Zero dependencies" src="https://img.shields.io/badge/dependencies-0-3dd98f?labelColor=0f181c">
 <a href="https://github.com/montbaga/proof-pr/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/montbaga/proof-pr.svg?color=ece6da&labelColor=0f181c"></a>
+<a href="https://gitea.com/gitea/awesome-gitea"><img alt="Mentioned in Awesome Gitea" src="https://img.shields.io/badge/mentioned_in-Awesome_Gitea-609926?labelColor=0f181c"></a>
 <a href="#lets-talk"><img alt="Say hello to Monty Bagati" src="https://img.shields.io/badge/say_hello-Monty_Bagati-ffc857?labelColor=17272e"></a>
 <a href="https://github.com/sponsors/montbaga"><img alt="Sponsor" src="https://img.shields.io/badge/sponsor-%E2%9D%A4-ff7b3b?labelColor=0f181c"></a>
 
