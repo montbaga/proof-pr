@@ -916,6 +916,16 @@ The token stays in memory and goes only to that platform. If the project is publ
 
 ---
 
+## Cite this work
+
+If proof-pr helps your research, please cite the paper:
+
+> Bagati, M. (2026). *Proof, Not Claims: Differential Test Evidence and Rule-Based Risk Signals for Pull Requests Written by Humans and AI Agents.* Preprint. https://doi.org/10.13140/RG.2.2.25353.48484
+
+GitHub's **Cite this repository** button (on the right of the repository page) gives the same reference in APA and BibTeX.
+
+---
+
 ## Let's talk
 
 <div align="center">
